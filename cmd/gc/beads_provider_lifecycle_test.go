@@ -262,6 +262,43 @@ func TestEnsureCanonicalScopeConfigStateReapsManagedJSONL(t *testing.T) {
 	}
 }
 
+func TestDesiredScopeDoltConfigStateForInitDoesNotLeakRigPrefixToCity(t *testing.T) {
+	cityPath := t.TempDir()
+	rigPath := t.TempDir()
+
+	cityBeads := filepath.Join(cityPath, ".beads")
+	if err := os.MkdirAll(cityBeads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cityBeads, "config.yaml"), []byte("issue_prefix: le\nissue-prefix: le\ngc.endpoint_origin: managed_city\ngc.endpoint_status: verified\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rigBeads := filepath.Join(rigPath, ".beads")
+	if err := os.MkdirAll(rigBeads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	state, ok, err := desiredScopeDoltConfigStateForInit(cityPath, rigPath, "vo")
+	if err != nil {
+		t.Fatalf("desiredScopeDoltConfigStateForInit: %v", err)
+	}
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if state.IssuePrefix != "vo" {
+		t.Errorf("rig state IssuePrefix = %q, want %q", state.IssuePrefix, "vo")
+	}
+
+	existing, ok := readBeadsPrefix(fsys.OSFS{}, cityPath)
+	if !ok {
+		t.Fatal("expected to read city prefix")
+	}
+	if existing != "le" {
+		t.Errorf("city prefix = %q, want %q (rig prefix leaked into city config)", existing, "le")
+	}
+}
+
 func TestProviderLifecycleProcessEnvProjectsResolvedGCBin(t *testing.T) {
 	cityPath := t.TempDir()
 	t.Setenv("GC_BIN", "/tmp/wrong-gc")

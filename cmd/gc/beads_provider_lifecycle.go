@@ -316,7 +316,16 @@ func desiredScopeDoltConfigStateForInit(cityPath, dir, prefix string) (contract.
 			cityDolt = cfg
 		}
 	}
-	cityState, _, err := resolveDesiredCityEndpointState(cityPath, cityDolt, prefix)
+	// Recover the city prefix from the on-disk config rather than using
+	// the caller's prefix, which may be a rig prefix. Using a rig prefix
+	// here contaminates the city's config.yaml issue_prefix.
+	cityPrefix := prefix
+	if !samePath(cityPath, dir) {
+		if existing, ok := readBeadsPrefix(fsys.OSFS{}, cityPath); ok {
+			cityPrefix = existing
+		}
+	}
+	cityState, _, err := resolveDesiredCityEndpointState(cityPath, cityDolt, cityPrefix)
 	if err != nil {
 		return contract.ConfigState{}, false, err
 	}
