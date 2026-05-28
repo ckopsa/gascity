@@ -144,12 +144,14 @@ type Provider struct {
 	stderr io.Writer
 }
 
-// NewProvider creates a Nomad session provider.
-// Configuration is read from environment variables.
+// NewProvider creates a Nomad session provider. The address and token args
+// (sourced from NomadConfig in city.toml) configure the cluster connection;
+// the rest of the configuration is read from environment variables.
 //
 // Cluster connection (consumed by api.DefaultConfig via newRealNomadOps):
-//   - NOMAD_ADDR         — Nomad HTTP endpoint (required)
-//   - NOMAD_TOKEN        — ACL token (optional)
+//   - address arg / NOMAD_ADDR — Nomad HTTP endpoint (required; env wins,
+//     then the address arg; one of them must resolve)
+//   - token arg / NOMAD_TOKEN  — ACL token (optional; env wins, then the arg)
 //   - NOMAD_NAMESPACE    — default namespace for the API client (optional)
 //   - NOMAD_REGION       — region for the API client (optional)
 //
@@ -209,8 +211,8 @@ type Provider struct {
 //   - GC_NOMAD_CLAUDE_PASS_CLI_ITEM — Proton Pass item title holding the
 //     claude credentials (default: "claude-credentials"). The entrypoint
 //     reads the `credentials` field of this item.
-func NewProvider() (*Provider, error) {
-	ops, err := newRealNomadOps()
+func NewProvider(address, token string) (*Provider, error) {
+	ops, err := newRealNomadOps(address, token)
 	if err != nil {
 		return nil, err
 	}
@@ -1083,10 +1085,48 @@ func jobHasRunningAgentAlloc(j *api.JobListStub) bool {
 	return false
 }
 
+// allocCitySkip reports paths under the controller city directory that must
+// not be streamed into the alloc when seeding /tmp/city-src for
+// `gc init --from`. Returning true omits the entry (and, for a directory, its
+// whole subtree) from the archive.
+//
+// A migrated agent reaches beads through the managed Dolt service (projected
+// GC_DOLT_* env; dolt_mode=server) and keeps its own runtime state, so the
+// controller's runtime data (.gc), local Dolt working copies and backups
+// (.beads/dolt, .beads/backup), and the append-only interaction log
+// (.beads/interactions.jsonl) are never read inside the alloc — they are pure
+// transfer cost. For a production city those trees are multiple gigabytes;
+// tarring and streaming them over the exec channel overruns the supervisor's
+// start deadline before initCityInAlloc can write .gc-workspace-ready, so tmux
+// never starts (le-pils.18). The small canonical .beads files (metadata.json,
+// config.yaml, …) are kept so initBeadsInAlloc patches the existing connection
+// target instead of bootstrapping fresh.
+//
+// This is a superset of cmd/gc initFromSkip (which only drops .gc and
+// _test.go): the alloc source is the full production city, not a lightweight
+// template, so the heavy Dolt data must be excluded too.
+func allocCitySkip(rel string, _ bool) bool {
+	rel = filepath.ToSlash(rel)
+	switch rel {
+	case ".gc", ".beads/dolt", ".beads/backup", ".beads/interactions.jsonl":
+		return true
+	}
+	for _, dir := range []string{".gc/", ".beads/dolt/", ".beads/backup/"} {
+		if strings.HasPrefix(rel, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 // initCityInAlloc copies the controller city directory into the alloc and
 // runs `gc init --from` inside the alloc. Mirror of k8s.initCityInPod.
+//
+// The copy excludes the heavy, alloc-irrelevant trees (see allocCitySkip):
+// without that filter a multi-gigabyte production city cannot be staged within
+// the supervisor's start deadline (le-pils.18).
 func initCityInAlloc(ctx context.Context, ops nomadOps, alloc *api.Allocation, ctrlCity string) error {
-	if err := copyDirToAllocTask(ctx, ops, alloc, taskNameAgent, ctrlCity, "/tmp/city-src"); err != nil {
+	if err := copyDirToAllocTaskFiltered(ctx, ops, alloc, taskNameAgent, ctrlCity, "/tmp/city-src", allocCitySkip); err != nil {
 		return err
 	}
 	// GC_DOLT=skip prevents gc init from starting a local Dolt server; the
@@ -1207,6 +1247,14 @@ func copyPathToAllocTask(ctx context.Context, ops nomadOps, alloc *api.Allocatio
 // copyDirToAlloc but parameterized on task name so post-Start copies can
 // target the agent task.
 func copyDirToAllocTask(ctx context.Context, ops nomadOps, alloc *api.Allocation, task, srcDir, dstDir string) error {
+	return copyDirToAllocTaskFiltered(ctx, ops, alloc, task, srcDir, dstDir, nil)
+}
+
+// copyDirToAllocTaskFiltered is copyDirToAllocTask with an optional skip
+// predicate forwarded to tarDirFiltered, so callers can omit subtrees from the
+// streamed archive instead of paying to transfer (and then discard) them. A
+// nil skip copies the whole directory.
+func copyDirToAllocTaskFiltered(ctx context.Context, ops nomadOps, alloc *api.Allocation, task, srcDir, dstDir string, skip func(rel string, isDir bool) bool) error {
 	info, err := os.Stat(srcDir)
 	if err != nil || !info.IsDir() {
 		return nil
@@ -1215,7 +1263,7 @@ func copyDirToAllocTask(ctx context.Context, ops nomadOps, alloc *api.Allocation
 		[]string{"mkdir", "-p", dstDir}, nil)
 
 	var buf bytes.Buffer
-	if err := tarDir(srcDir, &buf); err != nil {
+	if err := tarDirFiltered(srcDir, &buf, skip); err != nil {
 		return fmt.Errorf("creating tar of %s: %w", srcDir, err)
 	}
 	// Restrict to non-empty extraction destination — tar -C "" silently

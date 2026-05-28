@@ -1460,6 +1460,14 @@
     },
     "NomadConfig": {
       "properties": {
+        "address": {
+          "type": "string",
+          "description": "Address is the Nomad HTTP endpoint (e.g. \"https://nomad.example:4646\").\nLets city.toml fully specify the provider without exporting NOMAD_ADDR\ninto the gc client's env. Precedence: NOMAD_ADDR env \u003e this value, so\noperators can still override per-machine. When neither resolves, the\nprovider errors rather than silently using http://127.0.0.1:4646."
+        },
+        "token": {
+          "type": "string",
+          "description": "Token is the Nomad ACL token (mapped to the api client SecretID).\nPrecedence: NOMAD_TOKEN env \u003e this value. Optional — omit for clusters\nwithout ACLs."
+        },
         "namespace": {
           "type": "string",
           "description": "Namespace is the Nomad namespace for agent jobs. Default: \"default\".",

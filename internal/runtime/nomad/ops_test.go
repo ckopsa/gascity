@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/nomad/api"
@@ -172,7 +173,7 @@ func TestClassifyError_NonHTTPMapsToTransient(t *testing.T) {
 func TestNewRealNomadOps_RequiresAddress(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "")
 	t.Setenv("NOMAD_TOKEN", "")
-	_, err := newRealNomadOps()
+	_, err := newRealNomadOps("", "")
 	if err == nil {
 		t.Fatalf("newRealNomadOps unexpectedly succeeded with no NOMAD_ADDR")
 	}
@@ -182,11 +183,93 @@ func TestNewRealNomadOps_RequiresAddress(t *testing.T) {
 func TestNewRealNomadOps_UsesAddressFromEnv(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.com:4646")
 	t.Setenv("NOMAD_TOKEN", "secret-token")
-	ops, err := newRealNomadOps()
+	ops, err := newRealNomadOps("", "")
 	if err != nil {
 		t.Fatalf("newRealNomadOps: %v", err)
 	}
 	if got := ops.client.Address(); got != "http://nomad.example.com:4646" {
 		t.Errorf("client.Address() = %q, want http://nomad.example.com:4646", got)
 	}
+}
+
+// TestNewRealNomadOps_AddressFromConfigAndEnv covers the four address
+// resolution cases for a config-supplied (NomadConfig) address: config-only,
+// env-only, both (env wins, so ops can override per-machine), and neither
+// (errors instead of silently defaulting to localhost).
+func TestNewRealNomadOps_AddressFromConfigAndEnv(t *testing.T) {
+	const (
+		envAddr = "http://env.example:4646"
+		cfgAddr = "http://cfg.example:4646"
+	)
+	t.Run("config used when env unset", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", "")
+		t.Setenv("NOMAD_TOKEN", "")
+		ops, err := newRealNomadOps(cfgAddr, "")
+		if err != nil {
+			t.Fatalf("newRealNomadOps: %v", err)
+		}
+		if got := ops.client.Address(); got != cfgAddr {
+			t.Errorf("client.Address() = %q, want config address %q", got, cfgAddr)
+		}
+	})
+	t.Run("env used when config unset", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", envAddr)
+		t.Setenv("NOMAD_TOKEN", "")
+		ops, err := newRealNomadOps("", "")
+		if err != nil {
+			t.Fatalf("newRealNomadOps: %v", err)
+		}
+		if got := ops.client.Address(); got != envAddr {
+			t.Errorf("client.Address() = %q, want env address %q", got, envAddr)
+		}
+	})
+	t.Run("env wins when both set", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", envAddr)
+		t.Setenv("NOMAD_TOKEN", "")
+		ops, err := newRealNomadOps(cfgAddr, "")
+		if err != nil {
+			t.Fatalf("newRealNomadOps: %v", err)
+		}
+		if got := ops.client.Address(); got != envAddr {
+			t.Errorf("client.Address() = %q, want env address %q to win", got, envAddr)
+		}
+	})
+	t.Run("error when both unset", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", "")
+		t.Setenv("NOMAD_TOKEN", "")
+		if _, err := newRealNomadOps("", ""); err == nil {
+			t.Fatal("newRealNomadOps succeeded with no address from env or config")
+		} else if !strings.Contains(err.Error(), "NOMAD_ADDR") {
+			t.Errorf("error = %v, want NOMAD_ADDR mention", err)
+		}
+	})
+}
+
+// TestResolveNomadConn_TokenPrecedence verifies the ACL token follows the same
+// env-wins-over-config rule as the address. The api client exposes no token
+// getter, so the resolution is checked through resolveNomadConn directly.
+func TestResolveNomadConn_TokenPrecedence(t *testing.T) {
+	const addr = "http://nomad.example:4646"
+	t.Run("config token used when env unset", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", "")
+		t.Setenv("NOMAD_TOKEN", "")
+		_, tok, err := resolveNomadConn(addr, "cfg-token")
+		if err != nil {
+			t.Fatalf("resolveNomadConn: %v", err)
+		}
+		if tok != "cfg-token" {
+			t.Errorf("token = %q, want config token", tok)
+		}
+	})
+	t.Run("env token wins when both set", func(t *testing.T) {
+		t.Setenv("NOMAD_ADDR", "")
+		t.Setenv("NOMAD_TOKEN", "env-token")
+		_, tok, err := resolveNomadConn(addr, "cfg-token")
+		if err != nil {
+			t.Fatalf("resolveNomadConn: %v", err)
+		}
+		if tok != "env-token" {
+			t.Errorf("token = %q, want env token to win", tok)
+		}
+	})
 }

@@ -147,7 +147,7 @@ func newSessionProviderByName(name string, sc config.SessionConfig, cityName, ci
 	case "k8s":
 		return sessionk8s.NewProvider()
 	case "nomad":
-		return sessionnomad.NewProvider()
+		return sessionnomad.NewProvider(sc.Nomad.Address, sc.Nomad.Token)
 	case "hybrid":
 		return newHybridProvider(sc, cityName, cityPath)
 	default:
