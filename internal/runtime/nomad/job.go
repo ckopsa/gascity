@@ -338,6 +338,15 @@ func buildAllocEnv(cfgEnv map[string]string, allocWorkDir, managedHost, managedP
 		"GC_DOLT_PORT":           true,
 		"BEADS_DOLT_SERVER_HOST": true,
 		"BEADS_DOLT_SERVER_PORT": true,
+		// Controller-side home paths must not leak into the alloc: the alloc
+		// runs as root (HOME=/root) or as a dynamic LINUX_USERNAME user, so a
+		// projected HOME=/home/ckopsa fails `gc supervisor start`'s real-home
+		// check inside initCityInAlloc. XDG_*_HOME are derived from HOME by
+		// processenv.ProviderProcessPassthroughEnv and inherit the same
+		// staleness. Let the alloc's shell set them from /etc/passwd.
+		"HOME":            true,
+		"XDG_CONFIG_HOME": true,
+		"XDG_STATE_HOME":  true,
 	}
 
 	ctrlCity := controllerCityPath(cfgEnv)

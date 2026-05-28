@@ -367,6 +367,37 @@ func TestBuildJob_EnvProjection(t *testing.T) {
 	}
 }
 
+func TestBuildJob_EnvProjection_ScrubsControllerHome(t *testing.T) {
+	// The supervisor's controller-side HOME (e.g. /home/ckopsa) and the
+	// XDG_*_HOME values processenv.ProviderProcessPassthroughEnv derives
+	// from it must not flow into the alloc task env: the alloc runs as
+	// root (HOME=/root) or a dynamic LINUX_USERNAME user, and the projected
+	// path fails `gc supervisor start`'s real-home check inside
+	// initCityInAlloc. Container shell sets HOME from /etc/passwd.
+	p := newProviderWithOps(newFakeNomadOps())
+	cfg := runtime.Config{
+		Env: map[string]string{
+			"HOME":            "/home/ckopsa",
+			"XDG_CONFIG_HOME": "/home/ckopsa/.config",
+			"XDG_STATE_HOME":  "/home/ckopsa/.local/state",
+			"FOO":             "bar",
+		},
+	}
+	job, err := buildJob("sess", cfg, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := extractMainTask(t, job).Env
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if v, ok := env[key]; ok {
+			t.Errorf("env[%s] = %q; controller-side home path must not be projected into the alloc", key, v)
+		}
+	}
+	if env["FOO"] != "bar" {
+		t.Errorf("env[FOO] = %q, want bar (unrelated vars must still pass through)", env["FOO"])
+	}
+}
+
 func TestBuildJob_EnvProjection_DynamicUser(t *testing.T) {
 	p := newProviderWithOps(newFakeNomadOps())
 	cfg := runtime.Config{Env: map[string]string{"LINUX_USERNAME": "scribe"}}

@@ -269,6 +269,14 @@ func resolveTemplate(p *agentBuildParams, cfgAgent *config.Agent, qualifiedName 
 		)
 	}
 	agentEnv["GC_BEADS"] = rawBeadsProviderForScope(rigRoot, p.cityPath)
+	// GC_BEADS_PREFIX is the canonical bead-prefix anchor for store-aware
+	// agent code (e.g. nomad initBeadsInAlloc, controllerWorkQueryEnv).
+	// The supervisor's process env does not set it, so the rig/city
+	// projection here is the only path into agent sessions. Rig override
+	// happens below in the rigName != "" block.
+	if p.city != nil {
+		agentEnv["GC_BEADS_PREFIX"] = config.EffectiveHQPrefix(p.city)
+	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
 		agentEnv["GC_BIN"] = exe
 	}
@@ -284,6 +292,11 @@ func resolveTemplate(p *agentBuildParams, cfgAgent *config.Agent, qualifiedName 
 		agentEnv["GC_RIG_ROOT"] = rigRoot
 		agentEnv["BEADS_DIR"] = filepath.Join(rigRoot, ".beads")
 		agentEnv["GC_BEADS_SCOPE_ROOT"] = rigRoot
+		if p.city != nil {
+			if rig, ok := rigByName(p.city, rigName); ok {
+				agentEnv["GC_BEADS_PREFIX"] = rig.EffectivePrefix()
+			}
+		}
 	}
 
 	// Step 9: Render prompt with beacon.

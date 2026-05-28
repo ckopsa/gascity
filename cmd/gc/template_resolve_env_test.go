@@ -238,3 +238,67 @@ func TestResolveTemplateInjectsPerDispatcherTraceDefault(t *testing.T) {
 		})
 	}
 }
+
+// TestResolveTemplateProjectsGCBeadsPrefix asserts that resolveTemplate
+// stamps GC_BEADS_PREFIX into agent env from the city config (and from the
+// rig config when the agent is rig-scoped). The Nomad initBeadsInAlloc step
+// reads cfg.Env["GC_BEADS_PREFIX"] inside the alloc; without this projection
+// it errors with "missing projected GC_BEADS_PREFIX" because the supervisor
+// process env does not set the variable directly.
+func TestResolveTemplateProjectsGCBeadsPrefix(t *testing.T) {
+	t.Run("city scope uses EffectiveHQPrefix", func(t *testing.T) {
+		cityPath := t.TempDir()
+		writeTemplateResolveCityConfig(t, cityPath, "file")
+		params := &agentBuildParams{
+			cityName:   "city",
+			cityPath:   cityPath,
+			city:       &config.City{Workspace: config.Workspace{Prefix: "ct"}},
+			workspace:  &config.Workspace{Provider: "test"},
+			providers:  map[string]config.ProviderSpec{"test": {Command: "echo", PromptMode: "none"}},
+			lookPath:   func(string) (string, error) { return "/bin/echo", nil },
+			fs:         fsys.OSFS{},
+			beaconTime: time.Unix(0, 0),
+			beadNames:  make(map[string]string),
+			stderr:     io.Discard,
+		}
+		agent := &config.Agent{Name: "runner"}
+		tp, err := resolveTemplate(params, agent, agent.QualifiedName(), nil)
+		if err != nil {
+			t.Fatalf("resolveTemplate: %v", err)
+		}
+		if got := tp.Env["GC_BEADS_PREFIX"]; got != "ct" {
+			t.Fatalf("GC_BEADS_PREFIX = %q, want ct", got)
+		}
+	})
+
+	t.Run("rig scope overrides with rig prefix", func(t *testing.T) {
+		cityPath := t.TempDir()
+		writeTemplateResolveCityConfig(t, cityPath, "file")
+		rigRoot := filepath.Join(cityPath, "demo")
+		if err := os.MkdirAll(rigRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rig := config.Rig{Name: "demo", Path: rigRoot, Prefix: "rg"}
+		params := &agentBuildParams{
+			cityName:   "city",
+			cityPath:   cityPath,
+			city:       &config.City{Workspace: config.Workspace{Prefix: "ct"}, Rigs: []config.Rig{rig}},
+			workspace:  &config.Workspace{Provider: "test"},
+			providers:  map[string]config.ProviderSpec{"test": {Command: "echo", PromptMode: "none"}},
+			lookPath:   func(string) (string, error) { return "/bin/echo", nil },
+			fs:         fsys.OSFS{},
+			rigs:       []config.Rig{rig},
+			beaconTime: time.Unix(0, 0),
+			beadNames:  make(map[string]string),
+			stderr:     io.Discard,
+		}
+		agent := &config.Agent{Name: "runner", Dir: "demo"}
+		tp, err := resolveTemplate(params, agent, agent.QualifiedName(), nil)
+		if err != nil {
+			t.Fatalf("resolveTemplate: %v", err)
+		}
+		if got := tp.Env["GC_BEADS_PREFIX"]; got != "rg" {
+			t.Fatalf("GC_BEADS_PREFIX = %q, want rg (rig override)", got)
+		}
+	})
+}

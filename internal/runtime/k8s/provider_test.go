@@ -972,6 +972,33 @@ func TestBuildPodEnvRemapsVars(t *testing.T) {
 	}
 }
 
+func TestBuildPodEnvScrubsControllerHome(t *testing.T) {
+	// The supervisor's controller-side HOME and the XDG_*_HOME values
+	// processenv.ProviderProcessPassthroughEnv derives from it must not flow
+	// into the pod env: the container runs as root or as a dynamic
+	// LINUX_USERNAME user, and the projected path fails the supervisor's
+	// real-home check. The container's shell sets HOME from /etc/passwd.
+	cfgEnv := map[string]string{
+		"HOME":            "/home/ckopsa",
+		"XDG_CONFIG_HOME": "/home/ckopsa/.config",
+		"XDG_STATE_HOME":  "/home/ckopsa/.local/state",
+		"FOO":             "bar",
+	}
+	env := mustBuildPodEnv(t, cfgEnv, "/workspace", podManagedDoltHost, podManagedDoltPort)
+	envMap := map[string]string{}
+	for _, e := range env {
+		envMap[e.Name] = e.Value
+	}
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if v, ok := envMap[key]; ok {
+			t.Errorf("env[%s] = %q; controller-side home path must not be projected into the pod", key, v)
+		}
+	}
+	if envMap["FOO"] != "bar" {
+		t.Errorf("env[FOO] = %q, want bar (unrelated vars must still pass through)", envMap["FOO"])
+	}
+}
+
 func TestBuildPodEnvReprojectsExternalRuntimeRoots(t *testing.T) {
 	cfgEnv := map[string]string{
 		"GC_CITY":                             "/host/city",
