@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -373,6 +374,12 @@ type NamedSession struct {
 	// an explicit reference requires it.
 	// "always": keep the canonical session controller-managed.
 	Mode string `toml:"mode,omitempty" jsonschema:"enum=on_demand,enum=always"`
+	// Session is an optional per-named-session override of the city-level
+	// SessionConfig. Non-empty fields take precedence over the city's
+	// [session] block; empty fields inherit. The GC_SESSION env var still
+	// wins over both. Lets a single agent (e.g. scribe) opt into a
+	// different runtime provider without forcing the whole city to switch.
+	Session SessionConfig `toml:"session,omitempty"`
 	// SourceDir is the directory where this named session's config was
 	// defined. Set during pack/fragment loading; empty for inline config.
 	// Runtime-only — not persisted to TOML or JSON.
@@ -434,6 +441,102 @@ func (s *NamedSession) ModeOrDefault() string {
 		return "on_demand"
 	}
 	return s.Mode
+}
+
+// EffectiveSessionConfig returns the SessionConfig that applies to this
+// named session. It takes cityCfg.Session as the base and layers any
+// non-empty fields from the named session's own Session block on top.
+// Use EffectiveProvider for the resolved provider name with env-var
+// precedence applied.
+func (s *NamedSession) EffectiveSessionConfig(cityCfg *City) SessionConfig {
+	var base SessionConfig
+	if cityCfg != nil {
+		base = cityCfg.Session
+	}
+	if s == nil {
+		return base
+	}
+	return mergeSessionConfigOverride(base, s.Session)
+}
+
+// EffectiveProvider returns the runtime provider name for this named
+// session. Precedence (highest to lowest): GC_SESSION env var,
+// named_session.session.provider override, city-level
+// session.provider, default (empty → tmux at the provider factory).
+// envLookup is the env source; pass os.Getenv in production. Nil
+// envLookup skips the env-var layer (useful for resolution-time tests).
+func (s *NamedSession) EffectiveProvider(cityCfg *City, envLookup func(string) string) string {
+	if envLookup != nil {
+		if v := strings.TrimSpace(envLookup("GC_SESSION")); v != "" {
+			return v
+		}
+	}
+	if s != nil {
+		if v := strings.TrimSpace(s.Session.Provider); v != "" {
+			return v
+		}
+	}
+	if cityCfg != nil {
+		return strings.TrimSpace(cityCfg.Session.Provider)
+	}
+	return ""
+}
+
+// mergeSessionConfigOverride returns base with any non-zero fields from
+// override layered on top. Used to resolve the effective SessionConfig
+// for a named_session when an override block is present.
+//
+// Top-level scalar fields merge field-by-field: a non-zero override
+// value replaces the base value. Nested blocks (K8s, Nomad, ACP) are
+// replaced wholesale when the override block is non-zero, since
+// partial-merge semantics on the inner configs would surprise readers
+// who set e.g. just `nomad.image` and silently inherit the city's
+// other Nomad knobs.
+func mergeSessionConfigOverride(base, override SessionConfig) SessionConfig {
+	out := base
+	if override.Provider != "" {
+		out.Provider = override.Provider
+	}
+	zeroK8s := K8sConfig{}
+	if !reflect.DeepEqual(override.K8s, zeroK8s) {
+		out.K8s = override.K8s
+	}
+	zeroNomad := NomadConfig{}
+	if !reflect.DeepEqual(override.Nomad, zeroNomad) {
+		out.Nomad = override.Nomad
+	}
+	zeroACP := ACPSessionConfig{}
+	if !reflect.DeepEqual(override.ACP, zeroACP) {
+		out.ACP = override.ACP
+	}
+	if override.SetupTimeout != "" {
+		out.SetupTimeout = override.SetupTimeout
+	}
+	if override.NudgeReadyTimeout != "" {
+		out.NudgeReadyTimeout = override.NudgeReadyTimeout
+	}
+	if override.NudgeRetryInterval != "" {
+		out.NudgeRetryInterval = override.NudgeRetryInterval
+	}
+	if override.NudgeLockTimeout != "" {
+		out.NudgeLockTimeout = override.NudgeLockTimeout
+	}
+	if override.DebounceMs != nil {
+		out.DebounceMs = override.DebounceMs
+	}
+	if override.DisplayMs != nil {
+		out.DisplayMs = override.DisplayMs
+	}
+	if override.StartupTimeout != "" {
+		out.StartupTimeout = override.StartupTimeout
+	}
+	if override.Socket != "" {
+		out.Socket = override.Socket
+	}
+	if override.RemoteMatch != "" {
+		out.RemoteMatch = override.RemoteMatch
+	}
+	return out
 }
 
 // ExpandGenericRigNamedSessions stamps inline scope="rig" named sessions that

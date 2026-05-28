@@ -1445,6 +1445,10 @@
             "always"
           ],
           "description": "Mode controls controller behavior for this named session.\n\"on_demand\" (default): reserve identity and materialize when work or\nan explicit reference requires it.\n\"always\": keep the canonical session controller-managed."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionConfig",
+          "description": "Session is an optional per-named-session override of the city-level\nSessionConfig. Non-empty fields take precedence over the city's\n[session] block; empty fields inherit. The GC_SESSION env var still\nwins over both. Lets a single agent (e.g. scribe) opt into a\ndifferent runtime provider without forcing the whole city to switch."
         }
       },
       "additionalProperties": false,

@@ -400,6 +400,7 @@ NamedSession defines a canonical persistent session backed by an agent template.
 | `scope` | string |  |  | Scope defines where this named session is instantiated in pack expansion: "city" (one per city) or "rig" (one per rig). Enum: `city`, `rig` |
 | `dir` | string |  |  | Dir is the identity prefix for rig-scoped named sessions after pack expansion. Empty means city-scoped. |
 | `mode` | string |  |  | Mode controls controller behavior for this named session. "on_demand" (default): reserve identity and materialize when work or an explicit reference requires it. "always": keep the canonical session controller-managed. Enum: `on_demand`, `always` |
+| `session` | SessionConfig |  |  | Session is an optional per-named-session override of the city-level SessionConfig. Non-empty fields take precedence over the city's [session] block; empty fields inherit. The GC_SESSION env var still wins over both. Lets a single agent (e.g. scribe) opt into a different runtime provider without forcing the whole city to switch. |
 
 ## NomadConfig
 

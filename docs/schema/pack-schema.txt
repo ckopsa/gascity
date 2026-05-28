@@ -3,6 +3,28 @@
   "$id": "https://github.com/gastownhall/gascity/internal/config/pack-config",
   "$ref": "#/$defs/PackConfig",
   "$defs": {
+    "ACPSessionConfig": {
+      "properties": {
+        "handshake_timeout": {
+          "type": "string",
+          "description": "HandshakeTimeout is how long to wait for the ACP handshake to complete.\nDuration string (e.g., \"30s\", \"1m\"). Defaults to \"30s\".",
+          "default": "30s"
+        },
+        "nudge_busy_timeout": {
+          "type": "string",
+          "description": "NudgeBusyTimeout is how long to wait for an agent to become idle\nbefore sending a new prompt. Duration string. Defaults to \"60s\".",
+          "default": "60s"
+        },
+        "output_buffer_lines": {
+          "type": "integer",
+          "description": "OutputBufferLines is the number of output lines to keep in the\ncircular buffer for Peek. Defaults to 1000.",
+          "default": 1000
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "ACPSessionConfig holds settings for the ACP session provider."
+    },
     "Agent": {
       "properties": {
         "name": {
@@ -583,6 +605,50 @@
       ],
       "description": "Import defines a named import of another pack."
     },
+    "K8sConfig": {
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "Namespace is the K8s namespace for agent pods. Default: \"gc\".",
+          "default": "gc"
+        },
+        "image": {
+          "type": "string",
+          "description": "Image is the container image for agents."
+        },
+        "context": {
+          "type": "string",
+          "description": "Context is the kubectl/kubeconfig context. Default: current."
+        },
+        "cpu_request": {
+          "type": "string",
+          "description": "CPURequest is the pod CPU request. Default: \"500m\".",
+          "default": "500m"
+        },
+        "mem_request": {
+          "type": "string",
+          "description": "MemRequest is the pod memory request. Default: \"1Gi\".",
+          "default": "1Gi"
+        },
+        "cpu_limit": {
+          "type": "string",
+          "description": "CPULimit is the pod CPU limit. Default: \"2\".",
+          "default": "2"
+        },
+        "mem_limit": {
+          "type": "string",
+          "description": "MemLimit is the pod memory limit. Default: \"4Gi\".",
+          "default": "4Gi"
+        },
+        "prebaked": {
+          "type": "boolean",
+          "description": "Prebaked skips init container staging and EmptyDir volumes when true.\nUse with images built by `gc build-image` that have city content baked in."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "K8sConfig holds native K8s session provider settings."
+    },
     "ModelPricing": {
       "properties": {
         "provider": {
@@ -641,6 +707,10 @@
             "always"
           ],
           "description": "Mode controls controller behavior for this named session.\n\"on_demand\" (default): reserve identity and materialize when work or\nan explicit reference requires it.\n\"always\": keep the canonical session controller-managed."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionConfig",
+          "description": "Session is an optional per-named-session override of the city-level\nSessionConfig. Non-empty fields take precedence over the city's\n[session] block; empty fields inherit. The GC_SESSION env var still\nwins over both. Lets a single agent (e.g. scribe) opt into a\ndifferent runtime provider without forcing the whole city to switch."
         }
       },
       "additionalProperties": false,
@@ -649,6 +719,96 @@
         "template"
       ],
       "description": "NamedSession defines a canonical persistent session backed by an agent template."
+    },
+    "NomadConfig": {
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "Namespace is the Nomad namespace for agent jobs. Default: \"default\".",
+          "default": "default"
+        },
+        "region": {
+          "type": "string",
+          "description": "Region is the Nomad region for agent jobs. Default: \"global\".",
+          "default": "global"
+        },
+        "datacenters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Datacenters lists the datacenters jobs may target. Default: [\"*\"]."
+        },
+        "image": {
+          "type": "string",
+          "description": "Image is the container image for agents (required at Start time)."
+        },
+        "job_priority": {
+          "type": "integer",
+          "description": "JobPriority is the Nomad job priority (1-100). Default: 50.\nPointer type so BurntSushi/toml omits the zero value on marshal.",
+          "default": 50
+        },
+        "cpu_mhz": {
+          "type": "integer",
+          "description": "CPUMHz is the main task CPU reservation in MHz. Default: 500.",
+          "default": 500
+        },
+        "memory_mb": {
+          "type": "integer",
+          "description": "MemoryMB is the main task memory reservation in MB. Default: 1024.",
+          "default": 1024
+        },
+        "disk_mb": {
+          "type": "integer",
+          "description": "DiskMB is the ephemeral disk size in MB. Default: 1024.",
+          "default": 1024
+        },
+        "prebaked": {
+          "type": "boolean",
+          "description": "Prebaked skips workspace staging and the prestart sync task when true.\nUse with images that already contain the city tree under /workspace."
+        },
+        "kill_timeout": {
+          "type": "string",
+          "description": "KillTimeout is the grace period between SIGINT and SIGKILL.\nDuration string (e.g., \"15s\"). Default: \"15s\".",
+          "default": "15s"
+        },
+        "dolt_host": {
+          "type": "string",
+          "description": "DoltHost is the in-cluster Dolt service alias projected into allocs.\nDefault: \"dolt.service.consul\". Mutually exclusive with DoltService.",
+          "default": "dolt.service.consul"
+        },
+        "dolt_port": {
+          "type": "string",
+          "description": "DoltPort is the in-cluster Dolt port projected into allocs.\nDefault: \"3307\". Mutually exclusive with DoltService.",
+          "default": "3307"
+        },
+        "dolt_service": {
+          "type": "string",
+          "description": "DoltService, when set, treats the value as a Nomad service name and\nresolves the Dolt host/port at alloc-start time via a Nomad template\nusing `nomadService`. Use this when the cluster registers Dolt with\nNomad's native service provider rather than Consul. Mutually exclusive\nwith DoltHost/DoltPort."
+        },
+        "service_name": {
+          "type": "string",
+          "description": "ServiceName, when set, registers a Nomad service for the alloc so the\ndashboard can discover allocs via Consul/Nomad service catalog."
+        },
+        "service_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "ServiceTags are appended after \"gc-agent\" on the registered service."
+        },
+        "claude_credentials_var": {
+          "type": "string",
+          "description": "ClaudeCredentialsVar, when set, names a Nomad variable path holding the\nclaude CLI credentials. A template renders item `credentials_json`\nfrom that variable into secrets/claude/.credentials.json, which the\nagent entrypoint copies to $HOME/.claude/. Seed via\n`nomad var put \u003cpath\u003e credentials_json=@~/.claude/.credentials.json`.\nMutually exclusive with ClaudePassCliPATVar."
+        },
+        "claude_pass_cli_pat_var": {
+          "type": "string",
+          "description": "ClaudePassCliPATVar, when set, names a Nomad variable path holding a\nProton Pass Personal Access Token. A template renders item `pat` from\nthat variable as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's\nenvironment, so the in-alloc agent can use pass-cli to fetch its own\nsecrets at startup. Setting this also projects\nPROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-\u003csession\u003e.\nMutually exclusive with ClaudeCredentialsVar."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "NomadConfig holds native Nomad session provider settings."
     },
     "OptionChoice": {
       "properties": {
@@ -1236,6 +1396,72 @@
       "additionalProperties": false,
       "type": "object",
       "description": "ServiceWorkflowConfig configures controller-owned workflow services."
+    },
+    "SessionConfig": {
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Provider selects the session backend: \"fake\", \"fail\", \"subprocess\",\n\"acp\", \"exec:\u003cscript\u003e\", \"k8s\", \"nomad\", or \"\" (default: tmux)."
+        },
+        "k8s": {
+          "$ref": "#/$defs/K8sConfig",
+          "description": "K8s holds Kubernetes-specific settings for the native K8s provider."
+        },
+        "nomad": {
+          "$ref": "#/$defs/NomadConfig",
+          "description": "Nomad holds Nomad-specific settings for the native Nomad provider."
+        },
+        "acp": {
+          "$ref": "#/$defs/ACPSessionConfig",
+          "description": "ACP holds settings for the ACP (Agent Client Protocol) session provider."
+        },
+        "setup_timeout": {
+          "type": "string",
+          "description": "SetupTimeout is the per-command/script timeout for session setup and\npre_start commands. Duration string (e.g., \"10s\", \"30s\"). Defaults to \"10s\".",
+          "default": "10s"
+        },
+        "nudge_ready_timeout": {
+          "type": "string",
+          "description": "NudgeReadyTimeout is how long to wait for the agent to be ready before\nsending nudge text. Duration string. Defaults to \"10s\".",
+          "default": "10s"
+        },
+        "nudge_retry_interval": {
+          "type": "string",
+          "description": "NudgeRetryInterval is the retry interval between nudge readiness polls.\nDuration string. Defaults to \"500ms\".",
+          "default": "500ms"
+        },
+        "nudge_lock_timeout": {
+          "type": "string",
+          "description": "NudgeLockTimeout is how long to wait to acquire the per-session nudge lock.\nDuration string. Defaults to \"30s\".",
+          "default": "30s"
+        },
+        "debounce_ms": {
+          "type": "integer",
+          "description": "DebounceMs is the default debounce interval in milliseconds for send-keys.\nDefaults to 500.",
+          "default": 500
+        },
+        "display_ms": {
+          "type": "integer",
+          "description": "DisplayMs is the default display duration in milliseconds for status messages.\nDefaults to 5000.",
+          "default": 5000
+        },
+        "startup_timeout": {
+          "type": "string",
+          "description": "StartupTimeout is how long to wait for each agent's Start() call before\ntreating it as failed. Duration string (e.g., \"60s\", \"2m\"). Defaults to \"60s\".",
+          "default": "60s"
+        },
+        "socket": {
+          "type": "string",
+          "description": "Socket specifies the tmux socket name for per-city isolation.\nWhen set, all tmux commands use \"tmux -L \u003csocket\u003e\" to connect to\na dedicated server. When empty, defaults to the city name\n(workspace.name) — giving every city its own tmux server\nautomatically. Set explicitly to override."
+        },
+        "remote_match": {
+          "type": "string",
+          "description": "RemoteMatch is a substring pattern for the hybrid provider to route\nsessions to the remote (K8s) backend. Sessions whose names contain\nthis pattern go to K8s; all others stay local (tmux).\nOverridden by the GC_HYBRID_REMOTE_MATCH env var if set."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "SessionConfig holds session provider settings."
     },
     "Tier": {
       "properties": {
