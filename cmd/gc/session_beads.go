@@ -1095,6 +1095,9 @@ func syncSessionBeadsWithSnapshotAndRigStores(
 				if tp.ResolvedProvider.ResumeCommand != "" {
 					meta["resume_command"] = tp.ResolvedProvider.ResumeCommand
 				}
+				if tp.ResolvedProvider.SessionIDFlag != "" {
+					meta["session_id_flag"] = tp.ResolvedProvider.SessionIDFlag
+				}
 			}
 			createBead := func() (beads.Bead, error) {
 				return store.Create(beads.Bead{
@@ -1344,6 +1347,9 @@ func syncSessionBeadsWithSnapshotAndRigStores(
 			}
 			if b.Metadata["resume_command"] == "" && tp.ResolvedProvider.ResumeCommand != "" {
 				queueMeta("resume_command", tp.ResolvedProvider.ResumeCommand)
+			}
+			if b.Metadata["session_id_flag"] == "" && tp.ResolvedProvider.SessionIDFlag != "" {
+				queueMeta("session_id_flag", tp.ResolvedProvider.SessionIDFlag)
 			}
 		}
 

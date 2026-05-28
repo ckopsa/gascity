@@ -92,25 +92,35 @@ func (m *Manager) retryFreshStartAfterStaleKey(
 	cfg runtime.Config,
 	unroute func(),
 ) (bool, error) {
-	if b.Metadata["session_key"] == "" {
+	sessionKey := b.Metadata["session_key"]
+	if sessionKey == "" {
 		return false, nil
 	}
+	// The command carries the session key via one of two flags:
+	// --resume <key> on subsequent starts (resume_flag), or
+	// --session-id <key> on first start when the provider supports
+	// Generate & Pass (session_id_flag). Try both — resolveSessionCommand
+	// adds at most one of them.
 	resumeFlag := b.Metadata["resume_flag"]
-	freshCmd := stripResumeFlag(resumeCommand, resumeFlag, b.Metadata["session_key"])
+	sessionIDFlag := b.Metadata["session_id_flag"]
+	freshCmd := stripResumeFlag(resumeCommand, resumeFlag, sessionKey)
+	if freshCmd == resumeCommand {
+		freshCmd = stripResumeFlag(resumeCommand, sessionIDFlag, sessionKey)
+	}
 	if err := m.clearStaleResumeMetadata(id, b); err != nil {
 		if unroute != nil {
 			unroute()
 		}
 		return false, err
 	}
-	// An empty resume_flag means the command was never resume-capable
-	// (e.g. a named-always session whose start command carries no
-	// --resume-style flag). stripResumeFlag is intentionally a no-op in
-	// that case, so refusing to retry would leave the session stuck.
-	// Only treat the no-op as an error when resume_flag was non-empty
-	// but the strip still found nothing — that signals an inconsistency
-	// between the bead metadata and the actual resume command.
-	if resumeFlag != "" && freshCmd == resumeCommand {
+	// Empty resume_flag AND empty session_id_flag mean the command was never
+	// session-key-capable (e.g. a named-always session whose start command
+	// carries no key-bearing flag). stripResumeFlag is intentionally a no-op
+	// in that case, so refusing to retry would leave the session stuck. Only
+	// treat the no-op as an error when at least one flag was non-empty but
+	// neither strip found anything — that signals an inconsistency between
+	// the bead metadata and the actual resume command.
+	if (resumeFlag != "" || sessionIDFlag != "") && freshCmd == resumeCommand {
 		if unroute != nil {
 			unroute()
 		}

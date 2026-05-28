@@ -4029,6 +4029,66 @@ func TestEnsureRunning_RetriesAfterStartupDeathError(t *testing.T) {
 	}
 }
 
+// le-pils.21 — on first start (started_config_hash empty), the runtime
+// command carries the session key via --session-id, not --resume. A
+// startup death must still be recoverable: the retry has to strip the
+// session_id_flag, not the resume_flag, so the fresh-start command is
+// actually free of the dead key. Without this, the retry surfaced
+// "resume command could not be stripped" and masked the real failure.
+func TestEnsureRunning_RetriesAfterFirstStartDeathStripsSessionIDFlag(t *testing.T) {
+	store := beads.NewMemStore()
+	base := runtime.NewFake()
+
+	sp := &startupDeathProvider{Fake: base}
+	mgr := NewManager(store, sp)
+
+	info, err := mgr.Create(context.Background(), "worker", "", "claude --dangerously", "/tmp", "claude", nil, ProviderResume{
+		ResumeFlag:    "--resume",
+		SessionIDFlag: "--session-id",
+	}, runtime.Config{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	b, err := store.Get(info.ID)
+	if err != nil {
+		t.Fatalf("Get bead: %v", err)
+	}
+	sessionKey := b.Metadata["session_key"]
+	if sessionKey == "" {
+		t.Fatal("expected session_key in bead metadata after Create with SessionIDFlag")
+	}
+	if got := b.Metadata["session_id_flag"]; got != "--session-id" {
+		t.Fatalf("session_id_flag in metadata = %q, want %q", got, "--session-id")
+	}
+
+	if err := mgr.Suspend(info.ID); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+
+	// started_config_hash is intentionally NOT set — this models the first
+	// start of a session, where resolveSessionCommand picks SessionIDFlag.
+	sp.armed = true
+
+	firstStartCmd := "claude --dangerously --session-id " + sessionKey
+	err = mgr.Send(context.Background(), info.ID, "hello", firstStartCmd, runtime.Config{WorkDir: "/tmp"})
+	if err != nil {
+		t.Fatalf("Send should retry by stripping session_id_flag but failed: %v", err)
+	}
+
+	if !base.IsRunning(info.SessionName) {
+		t.Fatal("session should be running after first-start fresh retry")
+	}
+
+	b, _ = store.Get(info.ID)
+	if b.Metadata["session_key"] != "" {
+		t.Errorf("session_key should be cleared after first-start retry, got %q", b.Metadata["session_key"])
+	}
+	if b.Metadata["continuation_reset_pending"] != "true" {
+		t.Errorf("continuation_reset_pending should be set after first-start retry, got %q", b.Metadata["continuation_reset_pending"])
+	}
+}
+
 func TestEnsureRunning_StartupDeathWithoutStrippableResumeClearsMetadata(t *testing.T) {
 	store := beads.NewMemStore()
 	base := runtime.NewFake()
