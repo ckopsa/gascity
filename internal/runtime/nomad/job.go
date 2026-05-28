@@ -592,13 +592,20 @@ func claudePassCliPATTemplate(path string) *api.Template {
 // the agent task observes them in its environment exactly as if they had
 // been projected statically by the controller.
 //
+// The BEADS_DOLT_SERVER_HOST / BEADS_DOLT_SERVER_PORT mirror matches
+// projectedAllocDoltEnv's static-mode output. Without it, bd in the alloc
+// has no env override and falls back to the staged .beads/dolt-server.port
+// file (which carries the controller's local-laptop port).
+//
 // The template uses Nomad's `nomadService` function so the lookup hits the
 // Nomad service catalog rather than Consul.
 func doltServiceTemplate(name string) *api.Template {
 	body := fmt.Sprintf(
 		"GC_DOLT_HOST=\"{{ range nomadService %q }}{{ .Address }}{{ end }}\"\n"+
-			"GC_DOLT_PORT=\"{{ range nomadService %q }}{{ .Port }}{{ end }}\"\n",
-		name, name,
+			"GC_DOLT_PORT=\"{{ range nomadService %q }}{{ .Port }}{{ end }}\"\n"+
+			"BEADS_DOLT_SERVER_HOST=\"{{ range nomadService %q }}{{ .Address }}{{ end }}\"\n"+
+			"BEADS_DOLT_SERVER_PORT=\"{{ range nomadService %q }}{{ .Port }}{{ end }}\"\n",
+		name, name, name, name,
 	)
 	return &api.Template{
 		EmbeddedTmpl: stringPtr(body),

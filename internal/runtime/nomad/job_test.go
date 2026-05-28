@@ -499,6 +499,12 @@ func TestBuildJob_DoltServiceMode_AttachesTemplate(t *testing.T) {
 	if !strings.Contains(body, "GC_DOLT_HOST=") || !strings.Contains(body, "GC_DOLT_PORT=") {
 		t.Errorf("template body missing GC_DOLT_HOST / GC_DOLT_PORT assignment; got: %s", body)
 	}
+	// The BEADS_DOLT_SERVER_* mirror must also be exported in service-discovery
+	// mode; without it, bd in the alloc falls back to the staged
+	// .beads/dolt-server.port file (controller-local port).
+	if !strings.Contains(body, "BEADS_DOLT_SERVER_HOST=") || !strings.Contains(body, "BEADS_DOLT_SERVER_PORT=") {
+		t.Errorf("template body missing BEADS_DOLT_SERVER_HOST / BEADS_DOLT_SERVER_PORT mirror; got: %s", body)
+	}
 }
 
 func TestBuildJob_DoltStaticMode_ProjectsEnvNoTemplate(t *testing.T) {
