@@ -57,15 +57,20 @@ Each is provably composable from the primitives.
     dispatch, rig-scoped labels
 15. **[Gas City Pack Specification (2.0)](../../docs/specs/pack-spec.md)** —
     authoritative pack data model, file format, and loader semantics
+16. **[Nomad Runtime](./nomad-runtime.md)** — Nomad session provider
+    architecture, env-var surface, and K8s-to-Nomad mapping
+17. **[Nomad Agent Deployment](./nomad-agent-deployment.md)** —
+    operator-facing companion: prerequisites, image requirements,
+    credentials, repo staging, Dolt connectivity, troubleshooting
 
 ### End-to-End Traces
 
 These trace a concrete operation through all layers. The most effective
 way to understand how the system fits together.
 
-16. **[Life of a Bead](./life-of-a-bead.md)** — create → hook → claim →
+18. **[Life of a Bead](./life-of-a-bead.md)** — create → hook → claim →
     execute → close
-17. **[Life of a Molecule](./life-of-a-molecule.md)** — formula parse →
+19. **[Life of a Molecule](./life-of-a-molecule.md)** — formula parse →
     dispatch → molecule create → step execution → completion
 
 ## Document Types
