@@ -1403,6 +1403,12 @@ type NomadConfig struct {
 	ServiceName string `toml:"service_name,omitempty"`
 	// ServiceTags are appended after "gc-agent" on the registered service.
 	ServiceTags []string `toml:"service_tags,omitempty"`
+	// ClaudeCredentialsVar, when set, names a Nomad variable path holding the
+	// claude CLI credentials. A template renders item `credentials_json`
+	// from that variable into secrets/claude/.credentials.json, which the
+	// agent entrypoint copies to $HOME/.claude/. Seed via
+	// `nomad var put <path> credentials_json=@~/.claude/.credentials.json`.
+	ClaudeCredentialsVar string `toml:"claude_credentials_var,omitempty"`
 }
 
 // MailConfig holds mail provider settings.

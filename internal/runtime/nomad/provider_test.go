@@ -900,8 +900,50 @@ func clearNomadEnv(t *testing.T) {
 		"GC_NOMAD_KILL_TIMEOUT", "GC_NOMAD_DOLT_HOST", "GC_NOMAD_DOLT_PORT",
 		"GC_NOMAD_DOLT_SERVICE",
 		"GC_NOMAD_SERVICE_NAME", "GC_NOMAD_SERVICE_TAGS",
+		"GC_NOMAD_CLAUDE_CREDENTIALS_VAR",
 	} {
 		t.Setenv(k, "")
+	}
+}
+
+// TestNewProviderClaudeCredentialsVar covers the env-driven attachment of
+// the claude credentials template: when GC_NOMAD_CLAUDE_CREDENTIALS_VAR is
+// set, NewProvider must populate claudeCredentialsVar and append the
+// template to secretTemplates so buildJob projects it into the alloc.
+func TestNewProviderClaudeCredentialsVar(t *testing.T) {
+	clearNomadEnv(t)
+	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+	t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
+
+	p, err := NewProvider()
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	if p.claudeCredentialsVar != "nomad/jobs/agents/claude" {
+		t.Errorf("claudeCredentialsVar = %q, want nomad/jobs/agents/claude", p.claudeCredentialsVar)
+	}
+	if len(p.secretTemplates) != 1 {
+		t.Fatalf("len(secretTemplates) = %d, want 1", len(p.secretTemplates))
+	}
+	tmpl := p.secretTemplates[0]
+	if tmpl.DestPath == nil || *tmpl.DestPath != "secrets/claude/.credentials.json" {
+		t.Errorf("DestPath = %v, want secrets/claude/.credentials.json", tmpl.DestPath)
+	}
+}
+
+func TestNewProviderClaudeCredentialsVarUnsetSkipsTemplate(t *testing.T) {
+	clearNomadEnv(t)
+	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+
+	p, err := NewProvider()
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	if p.claudeCredentialsVar != "" {
+		t.Errorf("claudeCredentialsVar = %q, want empty", p.claudeCredentialsVar)
+	}
+	if len(p.secretTemplates) != 0 {
+		t.Errorf("len(secretTemplates) = %d, want 0 (no claude var → no template)", len(p.secretTemplates))
 	}
 }
 

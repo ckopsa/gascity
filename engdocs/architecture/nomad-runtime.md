@@ -147,6 +147,39 @@ is rejected at `NewProvider` time.
 | `GC_NOMAD_SERVICE_NAME`| (unset) | If non-empty, register a Nomad service for the alloc so the dashboard can discover allocs without scanning every job. |
 | `GC_NOMAD_SERVICE_TAGS`| (unset) | Comma-separated tags appended after the implicit `gc-agent` tag. |
 
+### Claude Credentials Projection
+
+Agents need `~/.claude/.credentials.json` populated so the `claude` CLI can
+authenticate. The Nomad provider mirrors the K8s `claude-credentials`
+Secret mount via a Nomad variable + template:
+
+| Env var                          | Default | Description |
+|----------------------------------|---------|-------------|
+| `GC_NOMAD_CLAUDE_CREDENTIALS_VAR`| (unset) | Nomad variable path holding the credentials. When set, attaches a template that renders the variable's `credentials_json` item into `secrets/claude/.credentials.json`. |
+
+The template uses `nomadVar` with a `with` guard so a missing variable
+renders empty instead of blocking placement:
+
+```
+{{ with nomadVar "<path>" }}{{ .credentials_json }}{{ end }}
+```
+
+The agent entrypoint's `credCopy` step then copies
+`/secrets/claude/.` into `$HOME/.claude/` at task start (same path-shape
+as the K8s `/tmp/claude-secret` mount).
+
+#### Seeding
+
+Before starting the first agent, seed the variable from the bootstrap host:
+
+```
+nomad var put <path> credentials_json=@~/.claude/.credentials.json
+```
+
+A common layout is one shared variable for all agents
+(`GC_NOMAD_CLAUDE_CREDENTIALS_VAR=nomad/jobs/agents/claude`); per-job
+variables also work if you want ACL-scoped access per agent name.
+
 ## Mapping to K8s Concepts
 
 | K8s                          | Nomad equivalent |

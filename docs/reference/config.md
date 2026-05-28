@@ -422,6 +422,7 @@ NomadConfig holds native Nomad session provider settings.
 | `dolt_service` | string |  |  | DoltService, when set, treats the value as a Nomad service name and resolves the Dolt host/port at alloc-start time via a Nomad template using `nomadService`. Use this when the cluster registers Dolt with Nomad's native service provider rather than Consul. Mutually exclusive with DoltHost/DoltPort. |
 | `service_name` | string |  |  | ServiceName, when set, registers a Nomad service for the alloc so the dashboard can discover allocs via Consul/Nomad service catalog. |
 | `service_tags` | []string |  |  | ServiceTags are appended after "gc-agent" on the registered service. |
+| `claude_credentials_var` | string |  |  | ClaudeCredentialsVar, when set, names a Nomad variable path holding the claude CLI credentials. A template renders item `credentials_json` from that variable into secrets/claude/.credentials.json, which the agent entrypoint copies to $HOME/.claude/. Seed via `nomad var put &lt;path&gt; credentials_json=@~/.claude/.credentials.json`. |
 
 ## OptionChoice
 

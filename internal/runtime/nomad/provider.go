@@ -82,6 +82,15 @@ type Provider struct {
 	// attaches them.
 	secretTemplates []*api.Template
 
+	// claudeCredentialsVar names the Nomad variable holding the claude CLI
+	// credentials, e.g. "nomad/jobs/agents/claude" or "secrets/claude". The
+	// variable is expected to carry a single item `credentials_json` whose
+	// value is the verbatim ~/.claude/.credentials.json content. When non-empty,
+	// NewProvider attaches a template that renders the item into
+	// secrets/claude/.credentials.json — buildAgentEntrypoint's credCopy step
+	// then copies it into $HOME/.claude/ at task start.
+	claudeCredentialsVar string
+
 	// Optional service registration via Nomad's native provider (the K8s
 	// provider relies on labels + listPods; Nomad services give equivalent
 	// dashboard-side discovery without per-alloc HTTP polling).
@@ -143,6 +152,13 @@ type Provider struct {
 // Optional service registration:
 //   - GC_NOMAD_SERVICE_NAME — Nomad service name registered for the alloc
 //   - GC_NOMAD_SERVICE_TAGS — comma-separated tags appended after "gc-agent"
+//
+// Claude credential projection:
+//   - GC_NOMAD_CLAUDE_CREDENTIALS_VAR — Nomad variable path (e.g.
+//     "nomad/jobs/agents/claude") whose `credentials_json` item is rendered
+//     into secrets/claude/.credentials.json and copied into $HOME/.claude/
+//     by the agent entrypoint. Seed before agent start:
+//     nomad var put <path> credentials_json=@~/.claude/.credentials.json
 func NewProvider() (*Provider, error) {
 	ops, err := newRealNomadOps()
 	if err != nil {
@@ -184,27 +200,34 @@ func NewProvider() (*Provider, error) {
 		return nil, err
 	}
 
-	return &Provider{
-		ops:             ops,
-		region:          region,
-		datacenters:     datacenters,
-		namespace:       namespace,
-		nodePool:        strings.TrimSpace(os.Getenv("GC_NOMAD_NODEPOOL")),
-		jobPriority:     priority,
-		image:           os.Getenv("GC_NOMAD_IMAGE"),
-		cpuMHz:          cpuMHz,
-		memoryMB:        memoryMB,
-		diskMB:          diskMB,
-		prebaked:        os.Getenv("GC_NOMAD_PREBAKED") == "true",
-		managedDoltHost: host,
-		managedDoltPort: port,
-		doltServiceName: service,
-		serviceName:     strings.TrimSpace(os.Getenv("GC_NOMAD_SERVICE_NAME")),
-		serviceTags:     splitAndTrimEnv("GC_NOMAD_SERVICE_TAGS"),
-		killTimeout:     killTimeout,
-		postStartSettle: 3 * time.Second,
-		stderr:          os.Stderr,
-	}, nil
+	claudeVar := strings.TrimSpace(os.Getenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR"))
+
+	p := &Provider{
+		ops:                  ops,
+		region:               region,
+		datacenters:          datacenters,
+		namespace:            namespace,
+		nodePool:             strings.TrimSpace(os.Getenv("GC_NOMAD_NODEPOOL")),
+		jobPriority:          priority,
+		image:                os.Getenv("GC_NOMAD_IMAGE"),
+		cpuMHz:               cpuMHz,
+		memoryMB:             memoryMB,
+		diskMB:               diskMB,
+		prebaked:             os.Getenv("GC_NOMAD_PREBAKED") == "true",
+		managedDoltHost:      host,
+		managedDoltPort:      port,
+		doltServiceName:      service,
+		serviceName:          strings.TrimSpace(os.Getenv("GC_NOMAD_SERVICE_NAME")),
+		serviceTags:          splitAndTrimEnv("GC_NOMAD_SERVICE_TAGS"),
+		killTimeout:          killTimeout,
+		postStartSettle:      3 * time.Second,
+		stderr:               os.Stderr,
+		claudeCredentialsVar: claudeVar,
+	}
+	if claudeVar != "" {
+		p.secretTemplates = append(p.secretTemplates, claudeCredentialsTemplate(claudeVar))
+	}
+	return p, nil
 }
 
 // managedNomadDoltAlias resolves the in-alloc Dolt endpoint configuration

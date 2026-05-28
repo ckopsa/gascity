@@ -561,6 +561,75 @@ func TestBuildJob_SecretTemplatesAttached(t *testing.T) {
 	}
 }
 
+func TestBuildJob_ClaudeCredentialsTemplate(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	p.claudeCredentialsVar = "nomad/jobs/agents/claude"
+	p.secretTemplates = []*api.Template{claudeCredentialsTemplate(p.claudeCredentialsVar)}
+
+	job, err := buildJob("sess", runtime.Config{}, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	main := extractMainTask(t, job)
+	if len(main.Templates) != 1 {
+		t.Fatalf("len(Templates) = %d, want 1", len(main.Templates))
+	}
+	got := main.Templates[0]
+	if got.DestPath == nil || *got.DestPath != "secrets/claude/.credentials.json" {
+		t.Errorf("DestPath = %v, want secrets/claude/.credentials.json", got.DestPath)
+	}
+	if got.EmbeddedTmpl == nil {
+		t.Fatal("EmbeddedTmpl is nil")
+	}
+	body := *got.EmbeddedTmpl
+	if !strings.Contains(body, `nomadVar "nomad/jobs/agents/claude"`) {
+		t.Errorf("template body missing nomadVar lookup; got: %s", body)
+	}
+	if !strings.Contains(body, ".credentials_json") {
+		t.Errorf("template body missing .credentials_json item access; got: %s", body)
+	}
+	if got.Perms == nil || *got.Perms != "0600" {
+		t.Errorf("Perms = %v, want 0600 (credentials file must not be world-readable)", got.Perms)
+	}
+	// Envvars must NOT be set: the destination is a credentials file, not env.
+	if got.Envvars != nil && *got.Envvars {
+		t.Errorf("Envvars = true; credentials must render as a file, not env")
+	}
+}
+
+func TestBuildJob_ClaudeCredentialsAndDoltServiceCoexist(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	p.managedDoltHost = ""
+	p.managedDoltPort = ""
+	p.doltServiceName = "dolt"
+	p.claudeCredentialsVar = "nomad/jobs/agents/claude"
+	p.secretTemplates = []*api.Template{claudeCredentialsTemplate(p.claudeCredentialsVar)}
+
+	job, err := buildJob("sess", runtime.Config{}, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	main := extractMainTask(t, job)
+	if len(main.Templates) != 2 {
+		t.Fatalf("len(Templates) = %d, want 2 (claude + dolt service)", len(main.Templates))
+	}
+	var sawClaude, sawDolt bool
+	for _, tmpl := range main.Templates {
+		switch {
+		case tmpl.DestPath != nil && *tmpl.DestPath == "secrets/claude/.credentials.json":
+			sawClaude = true
+		case tmpl.DestPath != nil && *tmpl.DestPath == "secrets/dolt.env":
+			sawDolt = true
+		}
+	}
+	if !sawClaude {
+		t.Error("missing claude credentials template")
+	}
+	if !sawDolt {
+		t.Error("missing dolt service template")
+	}
+}
+
 func TestBuildJob_NoSecretTemplates(t *testing.T) {
 	p := newProviderWithOps(newFakeNomadOps())
 	job, err := buildJob("sess", runtime.Config{}, p)

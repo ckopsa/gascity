@@ -498,6 +498,27 @@ func projectedAllocDoltEnv(cfgEnv map[string]string, managedHost, managedPort st
 	}, nil
 }
 
+// claudeCredentialsTemplate returns the Nomad Template block that renders
+// the claude CLI credentials from a Nomad variable into the alloc's
+// secrets/claude/.credentials.json file. The agent entrypoint's credCopy
+// step then copies it into $HOME/.claude/ at task start, matching the
+// K8s claude-credentials Secret mount pattern.
+//
+// The variable at `path` is expected to carry a `credentials_json` item
+// whose value is the verbatim ~/.claude/.credentials.json content. The
+// `with` guard makes the template render empty (rather than erroring) if
+// the variable or item is absent, so jobs without seeded credentials
+// still start cleanly — the agent then fails Claude auth in tmux instead
+// of blocking placement.
+func claudeCredentialsTemplate(path string) *api.Template {
+	body := fmt.Sprintf(`{{ with nomadVar %q }}{{ .credentials_json }}{{ end }}`, path)
+	return &api.Template{
+		EmbeddedTmpl: stringPtr(body),
+		DestPath:     stringPtr("secrets/claude/.credentials.json"),
+		Perms:        stringPtr("0600"),
+	}
+}
+
 // doltServiceTemplate returns the Nomad Template block that resolves a
 // Dolt endpoint via Nomad-native service discovery and writes GC_DOLT_HOST
 // / GC_DOLT_PORT into secrets/dolt.env, sourced as env (Envvars=true) so
