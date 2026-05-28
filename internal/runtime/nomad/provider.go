@@ -1136,8 +1136,13 @@ func initCityInAlloc(ctx context.Context, ops nomadOps, alloc *api.Allocation, c
 	// supervisor already validated readiness before scheduling, and the
 	// projected credentials (e.g. /secrets/claude/.credentials.json) do not
 	// sit at the paths the per-provider probes inspect (le-pils.23).
+	// GC_INIT_SKIP_SUPERVISOR=1 short-circuits the supervisor-registration
+	// step at the end of gc init: containers have no per-user systemd
+	// instance, so `gc supervisor install` (invoked transitively by
+	// registerCityWithSupervisor) cannot succeed, and the alloc is itself
+	// managed by the host-side supervisor that scheduled it (le-pils.25).
 	if _, err := execCapture(ctx, ops, alloc, taskNameAgent,
-		[]string{"env", "GC_DOLT=skip", "gc", "init", "--skip-provider-readiness", "--from", "/tmp/city-src", "/workspace"}, nil); err != nil {
+		[]string{"env", "GC_DOLT=skip", "GC_INIT_SKIP_SUPERVISOR=1", "gc", "init", "--skip-provider-readiness", "--from", "/tmp/city-src", "/workspace"}, nil); err != nil {
 		return err
 	}
 	_, _ = execCapture(ctx, ops, alloc, taskNameAgent,
@@ -1198,7 +1203,13 @@ func initBeadsInAlloc(ctx context.Context, ops nomadOps, alloc *api.Allocation, 
 		base64.StdEncoding.EncodeToString([]byte(doltHost)),
 		base64.StdEncoding.EncodeToString([]byte(doltPort)),
 	)
-	_, err = execCapture(ctx, ops, alloc, taskNameAgent, []string{"sh", "-c", patchCmd}, nil)
+	// Exec via bash, not sh: the patchCmd uses a bash-only here-string
+	// (`<<< "$PATCH"`) as a fallback when passing the patch as argv[1]
+	// fails. /bin/sh in the alloc image is dash, which rejects the script
+	// at parse time with "Syntax error: redirection unexpected" even
+	// though the bash-only branch is never executed. bash is part of the
+	// gc-agent image (le-pils.25).
+	_, err = execCapture(ctx, ops, alloc, taskNameAgent, []string{"bash", "-c", patchCmd}, nil)
 	return err
 }
 

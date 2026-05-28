@@ -95,6 +95,20 @@ func finalizeInit(cityPath string, stdout, stderr io.Writer, opts initFinalizeOp
 		fmt.Fprintln(stderr, `hint: run "gc doctor" for diagnostics`) //nolint:errcheck // best-effort stderr
 		return 1
 	}
+	// GC_INIT_SKIP_SUPERVISOR=1 short-circuits supervisor registration. Set by
+	// the nomad/k8s providers when they run `gc init` inside an alloc/pod:
+	// the alloc has no per-user systemd instance, so `gc supervisor install`
+	// (invoked transitively from registerCityWithSupervisor) cannot succeed,
+	// and the alloc never needs its own supervisor — it is managed by the
+	// host-side supervisor that scheduled it (le-pils.25).
+	if strings.TrimSpace(os.Getenv("GC_INIT_SKIP_SUPERVISOR")) == "1" {
+		if opts.showProgress {
+			logInitProgress(stdout, 7, "Skipping supervisor registration (GC_INIT_SKIP_SUPERVISOR)")
+		} else if stdout != nil {
+			fmt.Fprintln(stdout, "Skipping supervisor registration.") //nolint:errcheck // best-effort stdout
+		}
+		return 0
+	}
 	if opts.showProgress {
 		logInitProgress(stdout, 7, "Registering city with supervisor")
 	}

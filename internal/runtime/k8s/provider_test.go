@@ -1427,7 +1427,7 @@ func TestInitBeadsInPodUsesProjectedStoreRootAndPrefix(t *testing.T) {
 		if c.method != "execInPod" || len(c.cmd) < 3 {
 			continue
 		}
-		if c.cmd[0] != "sh" || c.cmd[1] != "-c" {
+		if c.cmd[0] != "bash" || c.cmd[1] != "-c" {
 			continue
 		}
 		script := c.cmd[2]
@@ -1559,7 +1559,7 @@ func TestStartUsesPodBeadsRepairScript(t *testing.T) {
 		if c.method != "execInPod" || len(c.cmd) < 3 {
 			continue
 		}
-		if c.cmd[0] != "sh" || c.cmd[1] != "-c" {
+		if c.cmd[0] != "bash" || c.cmd[1] != "-c" {
 			continue
 		}
 		script := c.cmd[2]
@@ -1580,7 +1580,7 @@ func TestStartWarnsWhenInitBeadsInPodFails(t *testing.T) {
 	p.postStartSettle = 0
 
 	fake.execFunc = func(_ string, cmd []string) (string, error) {
-		if len(cmd) >= 3 && cmd[0] == "sh" && cmd[1] == "-c" && containsStr(cmd[2], "bd init --server") {
+		if len(cmd) >= 3 && cmd[0] == "bash" && cmd[1] == "-c" && containsStr(cmd[2], "bd init --server") {
 			return "", errors.New("missing canonical beads")
 		}
 		return "", nil
@@ -1619,13 +1619,13 @@ func TestInitBeadsInPodBdInitSetsBEADSDIR(t *testing.T) {
 	}
 	var script string
 	for _, c := range fake.calls {
-		if c.method == "execInPod" && len(c.cmd) >= 3 && c.cmd[0] == "sh" && c.cmd[1] == "-c" {
+		if c.method == "execInPod" && len(c.cmd) >= 3 && c.cmd[0] == "bash" && c.cmd[1] == "-c" {
 			script = c.cmd[2]
 			break
 		}
 	}
 	if script == "" {
-		t.Fatal("no sh -c exec call found")
+		t.Fatal("no bash -c exec call found")
 	}
 	want := `BEADS_DIR="$WD/.beads" bd init --server`
 	if !strings.Contains(script, want) {
@@ -1654,13 +1654,13 @@ func TestInitBeadsInPodStripsProjectIDFromMetadata(t *testing.T) {
 
 	var script string
 	for _, c := range fake.calls {
-		if c.method == "execInPod" && len(c.cmd) >= 3 && c.cmd[0] == "sh" && c.cmd[1] == "-c" {
+		if c.method == "execInPod" && len(c.cmd) >= 3 && c.cmd[0] == "bash" && c.cmd[1] == "-c" {
 			script = c.cmd[2]
 			break
 		}
 	}
 	if script == "" {
-		t.Fatal("no sh -c exec call found")
+		t.Fatal("no bash -c exec call found")
 	}
 
 	// Both the argv and stdin python3 fallback paths must drop project_id

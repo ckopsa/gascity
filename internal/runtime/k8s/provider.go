@@ -748,8 +748,13 @@ func initCityInPod(ctx context.Context, ops k8sOps, podName, ctrlCity string) er
 	// --skip-provider-readiness avoids re-probing provider auth inside the pod:
 	// the controller already validated readiness on the host, and projected
 	// credentials are not placed where each provider's probe looks (le-pils.23).
+	// GC_INIT_SKIP_SUPERVISOR=1 short-circuits the supervisor-registration
+	// step at the end of gc init: pods have no per-user systemd instance, so
+	// `gc supervisor install` (invoked transitively by registerCityWithSupervisor)
+	// cannot succeed, and the pod is itself managed by the host-side supervisor
+	// that scheduled it (le-pils.25).
 	_, err := ops.execInPod(ctx, podName, "agent",
-		[]string{"env", "GC_DOLT=skip", "gc", "init", "--skip-provider-readiness", "--from", "/tmp/city-src", "/workspace"}, nil)
+		[]string{"env", "GC_DOLT=skip", "GC_INIT_SKIP_SUPERVISOR=1", "gc", "init", "--skip-provider-readiness", "--from", "/tmp/city-src", "/workspace"}, nil)
 	if err != nil {
 		return err
 	}
@@ -812,7 +817,13 @@ func initBeadsInPod(ctx context.Context, ops k8sOps, podName string, cfg runtime
 		base64.StdEncoding.EncodeToString([]byte(doltHost)),
 		base64.StdEncoding.EncodeToString([]byte(doltPort)),
 	)
-	_, err = ops.execInPod(ctx, podName, "agent", []string{"sh", "-c", patchCmd}, nil)
+	// Exec via bash, not sh: the patchCmd uses a bash-only here-string
+	// (`<<< "$PATCH"`) as a fallback when passing the patch as argv[1]
+	// fails. /bin/sh in the pod image is dash, which rejects the script
+	// at parse time with "Syntax error: redirection unexpected" even
+	// though the bash-only branch is never executed. bash is part of the
+	// gc-agent image (le-pils.25).
+	_, err = ops.execInPod(ctx, podName, "agent", []string{"bash", "-c", patchCmd}, nil)
 	return err
 }
 
