@@ -425,6 +425,8 @@ NomadConfig holds native Nomad session provider settings.
 | `service_tags` | []string |  |  | ServiceTags are appended after "gc-agent" on the registered service. |
 | `claude_credentials_var` | string |  |  | ClaudeCredentialsVar, when set, names a Nomad variable path holding the claude CLI credentials. A template renders item `credentials_json` from that variable into secrets/claude/.credentials.json, which the agent entrypoint copies to $HOME/.claude/. Seed via `nomad var put &lt;path&gt; credentials_json=@~/.claude/.credentials.json`. Mutually exclusive with ClaudePassCliPATVar. |
 | `claude_pass_cli_pat_var` | string |  |  | ClaudePassCliPATVar, when set, names a Nomad variable path holding a Proton Pass Personal Access Token. A template renders item `pat` from that variable as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's environment, so the in-alloc agent can use pass-cli to fetch its own secrets at startup. Setting this also projects PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-&lt;session&gt;. Mutually exclusive with ClaudeCredentialsVar. |
+| `claude_pass_cli_vault` | string |  | `agents` | ClaudePassCliVault is the Proton Pass vault name the in-alloc agent asks pass-cli to read. The entrypoint runs `pass-cli item view --vault-name &lt;ClaudePassCliVault&gt; --item-title &lt;ClaudePassCliItem&gt; --field credentials` when PROTON_PASS_PERSONAL_ACCESS_TOKEN is set in the env. Default: "agents". |
+| `claude_pass_cli_item` | string |  | `claude-credentials` | ClaudePassCliItem is the Proton Pass item title the in-alloc agent asks pass-cli to read; see ClaudePassCliVault for the full command. Default: "claude-credentials". |
 
 ## OptionChoice
 

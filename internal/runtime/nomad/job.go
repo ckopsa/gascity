@@ -88,7 +88,7 @@ func buildJob(name string, cfg runtime.Config, p *Provider) (*api.Job, error) {
 	allocWorkDir := projectedAllocWorkDir(cfg)
 	ctrlCity := controllerCityPath(cfg.Env)
 
-	tmuxCmd := buildAgentEntrypoint(cfg, allocWorkDir, ctrlCity, p.prebaked)
+	tmuxCmd := buildAgentEntrypoint(cfg, allocWorkDir, ctrlCity, p.prebaked, p.claudePassCliVault, p.claudePassCliItem)
 
 	env, err := buildAllocEnv(cfg.Env, allocWorkDir, p.managedDoltHost, p.managedDoltPort, p.doltServiceName)
 	if err != nil {
@@ -215,7 +215,15 @@ func buildJob(name string, cfg runtime.Config, p *Provider) (*api.Job, error) {
 // is set, credential copy from /tmp/claude-secret (Nomad templates can render
 // to /secrets/...), and tmux new-session under either gcagent or the dynamic
 // user.
-func buildAgentEntrypoint(cfg runtime.Config, allocWorkDir, ctrlCity string, prebaked bool) string {
+//
+// passCliVault and passCliItem name the Proton Pass vault and item the
+// entrypoint should ask `pass-cli item view` for when the
+// PROTON_PASS_PERSONAL_ACCESS_TOKEN env var is present at runtime (pass-cli
+// mode, configured upstream by GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR). When the
+// PAT env var is absent the entrypoint falls back to the direct
+// /secrets/claude/ copy used pre-pass-cli, so jobs without pass-cli wiring
+// keep their previous credential-projection behavior.
+func buildAgentEntrypoint(cfg runtime.Config, allocWorkDir, ctrlCity string, prebaked bool, passCliVault, passCliItem string) string {
 	agentCmd := cfg.Command
 	if agentCmd == "" {
 		agentCmd = "/bin/bash"
@@ -250,10 +258,7 @@ func buildAgentEntrypoint(cfg runtime.Config, allocWorkDir, ctrlCity string, pre
 		)
 	}
 
-	// Templates rendered into ${NOMAD_SECRETS_DIR} (/secrets in container)
-	// stand in for the K8s claude-credentials Secret mount. The copy logic
-	// is best-effort so jobs without a claude template still start cleanly.
-	credCopy := `mkdir -p $HOME/.claude && cp -rL /secrets/claude/. $HOME/.claude/ 2>/dev/null; git config --global --add safe.directory '*' 2>/dev/null; `
+	credCopy := buildCredCopy(passCliVault, passCliItem)
 	wsWait := ""
 	if !prebaked {
 		wsWait = `while [ ! -f ` + allocWorkspacePath + `/.gc-workspace-ready ]; do sleep 0.5; done; `
@@ -275,6 +280,42 @@ func buildAgentEntrypoint(cfg runtime.Config, allocWorkDir, ctrlCity string, pre
 	}
 
 	return tmuxCmd
+}
+
+// buildCredCopy returns the shell snippet that loads claude credentials into
+// $HOME/.claude/ before tmux starts. Two runtime branches:
+//
+//   - PROTON_PASS_PERSONAL_ACCESS_TOKEN set: pass-cli mode. The agent logs in
+//     to Proton Pass with the rendered PAT, then reads the `credentials` field
+//     from <vault>/<item> straight into $HOME/.claude/.credentials.json. The
+//     login/view steps are idempotent; failures are swallowed so a missing PAT
+//     surfaces inside tmux (as a claude auth failure) rather than blocking the
+//     alloc.
+//   - PROTON_PASS_PERSONAL_ACCESS_TOKEN absent: legacy /secrets/claude/ copy.
+//     The PAT template's `with nomadVar` guard renders the env line empty when
+//     the variable isn't seeded, so this also handles "pass-cli configured but
+//     PAT missing" by falling back to direct-mount semantics.
+//
+// Always ends with the git safe.directory guard so workspace ownership quirks
+// don't break committee-driven workflows downstream. Trailing "; " preserves
+// the verbatim format expected by the surrounding fmt.Sprintf templates.
+func buildCredCopy(passCliVault, passCliItem string) string {
+	passCliBranch := fmt.Sprintf(
+		`mkdir -p "$HOME/.claude"; `+
+			`pass-cli login >/dev/null 2>&1 || true; `+
+			`PROTON_PASS_AGENT_REASON='Agent startup: load Claude credentials' `+
+			`pass-cli item view --vault-name '%s' --item-title '%s' --field credentials `+
+			`> "$HOME/.claude/.credentials.json" 2>/dev/null || true; `+
+			`chmod 700 "$HOME/.claude" 2>/dev/null; `+
+			`chmod 600 "$HOME/.claude/.credentials.json" 2>/dev/null; `,
+		passCliVault, passCliItem,
+	)
+	directBranch := `mkdir -p $HOME/.claude && cp -rL /secrets/claude/. $HOME/.claude/ 2>/dev/null; `
+
+	return `if [ -n "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then ` +
+		passCliBranch +
+		`else ` + directBranch +
+		`fi; git config --global --add safe.directory '*' 2>/dev/null; `
 }
 
 // buildAllocEnv creates the env map for the agent task. Mirrors

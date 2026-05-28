@@ -1521,6 +1521,16 @@ type NomadConfig struct {
 	// PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-<session>.
 	// Mutually exclusive with ClaudeCredentialsVar.
 	ClaudePassCliPATVar string `toml:"claude_pass_cli_pat_var,omitempty"`
+	// ClaudePassCliVault is the Proton Pass vault name the in-alloc agent
+	// asks pass-cli to read. The entrypoint runs
+	// `pass-cli item view --vault-name <ClaudePassCliVault>
+	// --item-title <ClaudePassCliItem> --field credentials`
+	// when PROTON_PASS_PERSONAL_ACCESS_TOKEN is set in the env. Default: "agents".
+	ClaudePassCliVault string `toml:"claude_pass_cli_vault,omitempty" jsonschema:"default=agents"`
+	// ClaudePassCliItem is the Proton Pass item title the in-alloc agent
+	// asks pass-cli to read; see ClaudePassCliVault for the full command.
+	// Default: "claude-credentials".
+	ClaudePassCliItem string `toml:"claude_pass_cli_item,omitempty" jsonschema:"default=claude-credentials"`
 }
 
 // MailConfig holds mail provider settings.

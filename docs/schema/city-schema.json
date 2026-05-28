@@ -1542,6 +1542,16 @@
         "claude_pass_cli_pat_var": {
           "type": "string",
           "description": "ClaudePassCliPATVar, when set, names a Nomad variable path holding a\nProton Pass Personal Access Token. A template renders item `pat` from\nthat variable as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's\nenvironment, so the in-alloc agent can use pass-cli to fetch its own\nsecrets at startup. Setting this also projects\nPROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-\u003csession\u003e.\nMutually exclusive with ClaudeCredentialsVar."
+        },
+        "claude_pass_cli_vault": {
+          "type": "string",
+          "description": "ClaudePassCliVault is the Proton Pass vault name the in-alloc agent\nasks pass-cli to read. The entrypoint runs\n`pass-cli item view --vault-name \u003cClaudePassCliVault\u003e\n--item-title \u003cClaudePassCliItem\u003e --field credentials`\nwhen PROTON_PASS_PERSONAL_ACCESS_TOKEN is set in the env. Default: \"agents\".",
+          "default": "agents"
+        },
+        "claude_pass_cli_item": {
+          "type": "string",
+          "description": "ClaudePassCliItem is the Proton Pass item title the in-alloc agent\nasks pass-cli to read; see ClaudePassCliVault for the full command.\nDefault: \"claude-credentials\".",
+          "default": "claude-credentials"
         }
       },
       "additionalProperties": false,

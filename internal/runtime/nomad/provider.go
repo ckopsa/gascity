@@ -28,6 +28,17 @@ var _ runtime.Provider = (*Provider)(nil)
 // alloc creation, beyond which it's stale and will be recreated.
 const startupGracePeriod = 240 * time.Second
 
+// defaultClaudePassCliVault is the Proton Pass vault name the agent entrypoint
+// uses when GC_NOMAD_CLAUDE_PASS_CLI_VAULT is unset. Operators who stage their
+// claude credentials in a different vault must override this via env or the
+// matching NomadConfig field.
+const defaultClaudePassCliVault = "agents"
+
+// defaultClaudePassCliItem is the Proton Pass item title under which the
+// claude credentials JSON lives, fetched via the `credentials` field on the
+// item by the in-alloc entrypoint.
+const defaultClaudePassCliItem = "claude-credentials"
+
 // Provider holds the parsed configuration for a Nomad runtime provider. The
 // 18 Provider interface methods (Start, Stop, IsRunning, ...) all delegate to
 // the building blocks established in earlier tickets: nomadOps for the API,
@@ -106,6 +117,15 @@ type Provider struct {
 	// Mutually exclusive with claudeCredentialsVar.
 	claudePassCliPATVar string
 
+	// claudePassCliVault and claudePassCliItem are the Proton Pass vault name
+	// and item title the in-alloc entrypoint passes to
+	// `pass-cli item view --vault-name <vault> --item-title <item> --field credentials`
+	// when PROTON_PASS_PERSONAL_ACCESS_TOKEN is set at runtime. Always populated
+	// (with defaults defaultClaudePassCliVault / defaultClaudePassCliItem) so the
+	// entrypoint shell command is well-formed even when pass-cli mode is off.
+	claudePassCliVault string
+	claudePassCliItem  string
+
 	// Optional service registration via Nomad's native provider (the K8s
 	// provider relies on labels + listPods; Nomad services give equivalent
 	// dashboard-side discovery without per-alloc HTTP polling).
@@ -182,6 +202,13 @@ type Provider struct {
 //     PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-<session>.
 //     The in-alloc agent uses pass-cli to fetch Claude credentials at
 //     startup rather than receiving them pre-staged.
+//   - GC_NOMAD_CLAUDE_PASS_CLI_VAULT — Proton Pass vault name the entrypoint
+//     reads credentials from (default: "agents"). Only consulted at runtime
+//     when PROTON_PASS_PERSONAL_ACCESS_TOKEN is set in the agent env, so an
+//     unused default here is harmless.
+//   - GC_NOMAD_CLAUDE_PASS_CLI_ITEM — Proton Pass item title holding the
+//     claude credentials (default: "claude-credentials"). The entrypoint
+//     reads the `credentials` field of this item.
 func NewProvider() (*Provider, error) {
 	ops, err := newRealNomadOps()
 	if err != nil {
@@ -251,6 +278,8 @@ func NewProvider() (*Provider, error) {
 		stderr:               os.Stderr,
 		claudeCredentialsVar: claudeVar,
 		claudePassCliPATVar:  claudePATVar,
+		claudePassCliVault:   envOrDefault("GC_NOMAD_CLAUDE_PASS_CLI_VAULT", defaultClaudePassCliVault),
+		claudePassCliItem:    envOrDefault("GC_NOMAD_CLAUDE_PASS_CLI_ITEM", defaultClaudePassCliItem),
 	}
 	if claudeVar != "" {
 		p.secretTemplates = append(p.secretTemplates, claudeCredentialsTemplate(claudeVar))
@@ -347,19 +376,21 @@ func splitAndTrimEnv(key string) []string {
 // without rewiring scheduling fields.
 func newProviderWithOps(ops nomadOps) *Provider {
 	return &Provider{
-		ops:             ops,
-		region:          "global",
-		datacenters:     []string{"*"},
-		namespace:       "default",
-		jobPriority:     50,
-		image:           "test-image:latest",
-		cpuMHz:          500,
-		memoryMB:        1024,
-		diskMB:          1024,
-		managedDoltHost: allocManagedDoltHost,
-		managedDoltPort: allocManagedDoltPort,
-		killTimeout:     15 * time.Second,
-		stderr:          io.Discard,
+		ops:                ops,
+		region:             "global",
+		datacenters:        []string{"*"},
+		namespace:          "default",
+		jobPriority:        50,
+		image:              "test-image:latest",
+		cpuMHz:             500,
+		memoryMB:           1024,
+		diskMB:             1024,
+		managedDoltHost:    allocManagedDoltHost,
+		managedDoltPort:    allocManagedDoltPort,
+		killTimeout:        15 * time.Second,
+		stderr:             io.Discard,
+		claudePassCliVault: defaultClaudePassCliVault,
+		claudePassCliItem:  defaultClaudePassCliItem,
 	}
 }
 

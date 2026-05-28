@@ -673,6 +673,104 @@ func TestBuildJob_ClaudePassCliPATMode(t *testing.T) {
 	}
 }
 
+// TestBuildAgentEntrypoint_DefaultBranchUsesCredCopy verifies that, with no
+// per-job pass-cli configuration, the entrypoint emits the runtime
+// PROTON_PASS_PERSONAL_ACCESS_TOKEN-driven branch and falls back to the
+// pre-existing /secrets/claude/ direct copy when the PAT env var is unset.
+// This pins the backwards-compat path described in le-pils.8 (direct-mount
+// behavior unchanged when no PAT is wired) and locks the safe.directory
+// guard that downstream git tooling depends on.
+func TestBuildAgentEntrypoint_DefaultBranchUsesCredCopy(t *testing.T) {
+	got := buildAgentEntrypoint(runtime.Config{}, "/workspace", "", false, defaultClaudePassCliVault, defaultClaudePassCliItem)
+
+	// Runtime detection: the script must branch on the PAT env var rather
+	// than baking a single mode into the job spec, so the same image can
+	// serve both modes per le-pils.8.
+	if !strings.Contains(got, `if [ -n "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then`) {
+		t.Errorf("entrypoint missing PAT env detection; got: %s", got)
+	}
+	// Direct-mount arm: must keep the legacy cp from /secrets/claude/ so
+	// jobs using GC_NOMAD_CLAUDE_CREDENTIALS_VAR don't regress.
+	if !strings.Contains(got, `cp -rL /secrets/claude/. $HOME/.claude/ 2>/dev/null`) {
+		t.Errorf("entrypoint missing legacy credCopy in else branch; got: %s", got)
+	}
+	if !strings.Contains(got, `git config --global --add safe.directory '*' 2>/dev/null`) {
+		t.Errorf("entrypoint missing git safe.directory guard; got: %s", got)
+	}
+}
+
+// TestBuildAgentEntrypoint_PassCliBranchEmitsVaultAndItem verifies that the
+// pass-cli arm contains the configured vault/item plus the PROTON_PASS_AGENT_REASON
+// preamble the bead description requires, and that the credentials redirect
+// targets $HOME/.claude/.credentials.json (matching the file the claude CLI
+// reads at startup).
+func TestBuildAgentEntrypoint_PassCliBranchEmitsVaultAndItem(t *testing.T) {
+	got := buildAgentEntrypoint(runtime.Config{}, "/workspace", "", false, "rig-creds", "claude-credentials")
+
+	wantSubstrings := []string{
+		`pass-cli login >/dev/null 2>&1 || true`,
+		`PROTON_PASS_AGENT_REASON='Agent startup: load Claude credentials'`,
+		`pass-cli item view --vault-name 'rig-creds' --item-title 'claude-credentials' --field credentials`,
+		`> "$HOME/.claude/.credentials.json"`,
+		`chmod 700 "$HOME/.claude"`,
+		`chmod 600 "$HOME/.claude/.credentials.json"`,
+	}
+	for _, want := range wantSubstrings {
+		if !strings.Contains(got, want) {
+			t.Errorf("entrypoint missing %q; got: %s", want, got)
+		}
+	}
+}
+
+// TestBuildAgentEntrypoint_PassCliCustomVault verifies operator-supplied vault
+// names propagate into the rendered script. The default ("agents") is fine for
+// the rest of the fleet, but rig-local provisioning (e.g. dog, scribe) may want
+// per-rig vaults; this test guards that path.
+func TestBuildAgentEntrypoint_PassCliCustomVault(t *testing.T) {
+	got := buildAgentEntrypoint(runtime.Config{}, "/workspace", "", false, "scribe-vault", "scribe-creds")
+
+	want := `pass-cli item view --vault-name 'scribe-vault' --item-title 'scribe-creds' --field credentials`
+	if !strings.Contains(got, want) {
+		t.Errorf("custom vault/item not threaded into pass-cli view; got: %s", got)
+	}
+	// And the unrelated direct-mount fallback should still be present so
+	// rigs that opt out of pass-cli (no PAT) continue to work.
+	if !strings.Contains(got, `cp -rL /secrets/claude/. $HOME/.claude/`) {
+		t.Errorf("custom-vault build dropped direct-mount fallback; got: %s", got)
+	}
+}
+
+// TestBuildJob_PassCliEntrypointWiredFromProvider exercises the build path
+// end-to-end: a Provider configured for pass-cli mode (claudePassCliPATVar set
+// with vault/item overrides) must emit a main task whose args[1] contains the
+// pass-cli view command with the operator-chosen vault/item. This protects
+// against future refactors that drop the pass-cli plumbing out of buildJob.
+func TestBuildJob_PassCliEntrypointWiredFromProvider(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	p.claudePassCliPATVar = "nomad/jobs/agents/proton-pass"
+	p.claudePassCliVault = "rig-creds"
+	p.claudePassCliItem = "claude-credentials"
+	p.secretTemplates = []*api.Template{claudePassCliPATTemplate(p.claudePassCliPATVar)}
+
+	job, err := buildJob("claude-le-foo", runtime.Config{}, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	main := extractMainTask(t, job)
+	args, _ := main.Config["args"].([]string)
+	if len(args) != 2 {
+		t.Fatalf("Config[args] = %v, want 2 entries", args)
+	}
+
+	want := `pass-cli item view --vault-name 'rig-creds' --item-title 'claude-credentials' --field credentials`
+	if !strings.Contains(args[1], want) {
+		t.Errorf("main task entrypoint missing pass-cli view command; got: %s", args[1])
+	}
+	if !strings.Contains(args[1], `if [ -n "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then`) {
+		t.Errorf("main task entrypoint missing runtime PAT detection; got: %s", args[1])
+	}
+}
+
 func TestBuildJob_NoPATModeOmitsStaticEnv(t *testing.T) {
 	p := newProviderWithOps(newFakeNomadOps())
 	job, err := buildJob("claude-le-foo", runtime.Config{}, p)
