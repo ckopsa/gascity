@@ -827,6 +827,67 @@ func TestNewProviderRejectsPartialDoltAlias(t *testing.T) {
 	}
 }
 
+// TestNewProviderDoltServiceMode covers the Nomad-native service discovery
+// path: GC_NOMAD_DOLT_SERVICE alone selects template-rendered host/port and
+// leaves the static managed fields empty so the controller skips static
+// projection at buildJob time.
+func TestNewProviderDoltServiceMode(t *testing.T) {
+	clearNomadEnv(t)
+	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+	t.Setenv("GC_NOMAD_DOLT_SERVICE", "dolt")
+
+	p, err := NewProvider()
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	if p.doltServiceName != "dolt" {
+		t.Errorf("doltServiceName = %q, want dolt", p.doltServiceName)
+	}
+	if p.managedDoltHost != "" {
+		t.Errorf("managedDoltHost = %q, want empty (service mode defers to template)", p.managedDoltHost)
+	}
+	if p.managedDoltPort != "" {
+		t.Errorf("managedDoltPort = %q, want empty (service mode defers to template)", p.managedDoltPort)
+	}
+}
+
+// TestNewProviderStaticModeRejectsServiceCombo covers the fail-fast
+// mutual-exclusion check: setting GC_NOMAD_DOLT_SERVICE alongside either
+// GC_NOMAD_DOLT_HOST or GC_NOMAD_DOLT_PORT is rejected at NewProvider.
+func TestNewProviderStaticModeRejectsServiceCombo(t *testing.T) {
+	cases := []struct {
+		name  string
+		host  string
+		port  string
+		match string
+	}{
+		{name: "service+host", host: "dolt-prod.consul", port: "", match: "GC_NOMAD_DOLT_HOST"},
+		{name: "service+port", host: "", port: "3307", match: "GC_NOMAD_DOLT_PORT"},
+		{name: "service+host+port", host: "dolt-prod.consul", port: "3307", match: "GC_NOMAD_DOLT_SERVICE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearNomadEnv(t)
+			t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+			t.Setenv("GC_NOMAD_DOLT_SERVICE", "dolt")
+			if tc.host != "" {
+				t.Setenv("GC_NOMAD_DOLT_HOST", tc.host)
+			}
+			if tc.port != "" {
+				t.Setenv("GC_NOMAD_DOLT_PORT", tc.port)
+			}
+
+			_, err := NewProvider()
+			if err == nil {
+				t.Fatalf("NewProvider succeeded with GC_NOMAD_DOLT_SERVICE plus host=%q port=%q", tc.host, tc.port)
+			}
+			if !strings.Contains(err.Error(), tc.match) {
+				t.Errorf("error = %v, want mention of %s", err, tc.match)
+			}
+		})
+	}
+}
+
 // clearNomadEnv unsets every NOMAD_* and GC_NOMAD_* var so each test starts
 // from a known baseline. t.Setenv handles restoration on test completion.
 func clearNomadEnv(t *testing.T) {
@@ -837,6 +898,7 @@ func clearNomadEnv(t *testing.T) {
 		"GC_NOMAD_IMAGE", "GC_NOMAD_PRIORITY", "GC_NOMAD_CPU_MHZ",
 		"GC_NOMAD_MEMORY_MB", "GC_NOMAD_DISK_MB", "GC_NOMAD_PREBAKED",
 		"GC_NOMAD_KILL_TIMEOUT", "GC_NOMAD_DOLT_HOST", "GC_NOMAD_DOLT_PORT",
+		"GC_NOMAD_DOLT_SERVICE",
 		"GC_NOMAD_SERVICE_NAME", "GC_NOMAD_SERVICE_TAGS",
 	} {
 		t.Setenv(k, "")

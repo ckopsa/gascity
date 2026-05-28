@@ -447,6 +447,92 @@ func TestBuildJob_DoltEnvProjection_HostWithoutPortErrors(t *testing.T) {
 	}
 }
 
+func TestBuildJob_DoltServiceMode_AttachesTemplate(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	// Service mode: controller knows no static host/port; resolution happens
+	// at alloc-start time via the rendered template.
+	p.managedDoltHost = ""
+	p.managedDoltPort = ""
+	p.doltServiceName = "dolt"
+
+	// A controller-side GC_DOLT_HOST/PORT must not leak into the alloc env
+	// in service mode — the rendered template is the source of truth.
+	cfg := runtime.Config{
+		Env: map[string]string{
+			"GC_DOLT_HOST": "127.0.0.1",
+			"GC_DOLT_PORT": "4242",
+		},
+	}
+	job, err := buildJob("sess", cfg, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+
+	main := extractMainTask(t, job)
+	if _, ok := main.Env["GC_DOLT_HOST"]; ok {
+		t.Errorf("GC_DOLT_HOST = %q in static env; service mode must defer to template", main.Env["GC_DOLT_HOST"])
+	}
+	if _, ok := main.Env["GC_DOLT_PORT"]; ok {
+		t.Errorf("GC_DOLT_PORT = %q in static env; service mode must defer to template", main.Env["GC_DOLT_PORT"])
+	}
+	if _, ok := main.Env["BEADS_DOLT_SERVER_HOST"]; ok {
+		t.Errorf("BEADS_DOLT_SERVER_HOST = %q in static env; service mode must defer to template", main.Env["BEADS_DOLT_SERVER_HOST"])
+	}
+
+	if len(main.Templates) != 1 {
+		t.Fatalf("len(Templates) = %d, want 1", len(main.Templates))
+	}
+	tmpl := main.Templates[0]
+	if tmpl.DestPath == nil || *tmpl.DestPath != "secrets/dolt.env" {
+		t.Errorf("DestPath = %v, want secrets/dolt.env", tmpl.DestPath)
+	}
+	if tmpl.Envvars == nil || !*tmpl.Envvars {
+		t.Errorf("Envvars = %v, want true (template must export as env)", tmpl.Envvars)
+	}
+	if tmpl.EmbeddedTmpl == nil {
+		t.Fatal("EmbeddedTmpl is nil")
+	}
+	body := *tmpl.EmbeddedTmpl
+	if !strings.Contains(body, `nomadService "dolt"`) {
+		t.Errorf("template body missing nomadService %q lookup; got: %s", "dolt", body)
+	}
+	if !strings.Contains(body, "GC_DOLT_HOST=") || !strings.Contains(body, "GC_DOLT_PORT=") {
+		t.Errorf("template body missing GC_DOLT_HOST / GC_DOLT_PORT assignment; got: %s", body)
+	}
+}
+
+func TestBuildJob_DoltStaticMode_ProjectsEnvNoTemplate(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	// Static mode: no service name; the controller projects host/port.
+	p.managedDoltHost = "dolt.service.consul"
+	p.managedDoltPort = "3307"
+	p.doltServiceName = ""
+
+	cfg := runtime.Config{
+		Env: map[string]string{
+			"GC_DOLT_HOST": "external-dolt.example.com",
+			"GC_DOLT_PORT": "3307",
+		},
+	}
+	job, err := buildJob("sess", cfg, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+
+	main := extractMainTask(t, job)
+	if got := main.Env["GC_DOLT_HOST"]; got != "external-dolt.example.com" {
+		t.Errorf("GC_DOLT_HOST = %q, want external-dolt.example.com", got)
+	}
+	if got := main.Env["GC_DOLT_PORT"]; got != "3307" {
+		t.Errorf("GC_DOLT_PORT = %q, want 3307", got)
+	}
+	for _, tmpl := range main.Templates {
+		if tmpl.DestPath != nil && *tmpl.DestPath == "secrets/dolt.env" {
+			t.Errorf("static mode unexpectedly attached the dolt service template")
+		}
+	}
+}
+
 func TestBuildJob_SecretTemplatesAttached(t *testing.T) {
 	p := newProviderWithOps(newFakeNomadOps())
 	tmplBody := `{{ with nomadVar "secrets/agents/protonpass" }}PROTONPASS_TOKEN={{ .token }}{{ end }}`

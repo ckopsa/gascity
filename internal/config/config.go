@@ -1387,11 +1387,17 @@ type NomadConfig struct {
 	// Duration string (e.g., "15s"). Default: "15s".
 	KillTimeout string `toml:"kill_timeout,omitempty" jsonschema:"default=15s"`
 	// DoltHost is the in-cluster Dolt service alias projected into allocs.
-	// Default: "dolt.service.consul".
+	// Default: "dolt.service.consul". Mutually exclusive with DoltService.
 	DoltHost string `toml:"dolt_host,omitempty" jsonschema:"default=dolt.service.consul"`
 	// DoltPort is the in-cluster Dolt port projected into allocs.
-	// Default: "3307".
+	// Default: "3307". Mutually exclusive with DoltService.
 	DoltPort string `toml:"dolt_port,omitempty" jsonschema:"default=3307"`
+	// DoltService, when set, treats the value as a Nomad service name and
+	// resolves the Dolt host/port at alloc-start time via a Nomad template
+	// using `nomadService`. Use this when the cluster registers Dolt with
+	// Nomad's native service provider rather than Consul. Mutually exclusive
+	// with DoltHost/DoltPort.
+	DoltService string `toml:"dolt_service,omitempty"`
 	// ServiceName, when set, registers a Nomad service for the alloc so the
 	// dashboard can discover allocs via Consul/Nomad service catalog.
 	ServiceName string `toml:"service_name,omitempty"`

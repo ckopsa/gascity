@@ -1508,13 +1508,17 @@
         },
         "dolt_host": {
           "type": "string",
-          "description": "DoltHost is the in-cluster Dolt service alias projected into allocs.\nDefault: \"dolt.service.consul\".",
+          "description": "DoltHost is the in-cluster Dolt service alias projected into allocs.\nDefault: \"dolt.service.consul\". Mutually exclusive with DoltService.",
           "default": "dolt.service.consul"
         },
         "dolt_port": {
           "type": "string",
-          "description": "DoltPort is the in-cluster Dolt port projected into allocs.\nDefault: \"3307\".",
+          "description": "DoltPort is the in-cluster Dolt port projected into allocs.\nDefault: \"3307\". Mutually exclusive with DoltService.",
           "default": "3307"
+        },
+        "dolt_service": {
+          "type": "string",
+          "description": "DoltService, when set, treats the value as a Nomad service name and\nresolves the Dolt host/port at alloc-start time via a Nomad template\nusing `nomadService`. Use this when the cluster registers Dolt with\nNomad's native service provider rather than Consul. Mutually exclusive\nwith DoltHost/DoltPort."
         },
         "service_name": {
           "type": "string",

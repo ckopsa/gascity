@@ -96,9 +96,15 @@ allocations sidestep the cgroup-share translation entirely.
 
 ### Managed Dolt Alias
 
-The provider projects `GC_DOLT_HOST` / `GC_DOLT_PORT` into each alloc so
-agents inside the cluster reach the central Dolt server through a stable
-in-cluster name.
+The provider makes `GC_DOLT_HOST` / `GC_DOLT_PORT` available to each alloc
+so agents inside the cluster reach the central Dolt server through a
+stable in-cluster name. Two mutually exclusive modes:
+
+#### Static host/port (default)
+
+The controller projects the host and port directly into the alloc env.
+Suitable when the cluster registers Dolt with Consul or uses a fixed
+hostname.
 
 | Env var              | Default                | Description |
 |----------------------|------------------------|-------------|
@@ -108,6 +114,31 @@ in-cluster name.
 Both must be set if either is set — partial configuration is rejected at
 `NewProvider` time so the misconfiguration surfaces before any alloc is
 scheduled.
+
+#### Native Nomad service discovery
+
+For clusters that register Dolt with Nomad's `provider = "nomad"` service
+backend rather than Consul, `GC_NOMAD_DOLT_SERVICE` names the service.
+The provider does not project static `GC_DOLT_HOST` / `GC_DOLT_PORT` env
+vars on the controller side; instead it attaches a Nomad `template { }`
+block to the main task that renders the host and port from a
+`nomadService` lookup into `secrets/dolt.env`:
+
+```
+GC_DOLT_HOST="{{ range nomadService "<name>" }}{{ .Address }}{{ end }}"
+GC_DOLT_PORT="{{ range nomadService "<name>" }}{{ .Port }}{{ end }}"
+```
+
+The template is sourced as env (`Envvars = true`), so the agent task sees
+`GC_DOLT_HOST` / `GC_DOLT_PORT` in its environment exactly as if they had
+been projected statically.
+
+| Env var                 | Default | Description |
+|-------------------------|---------|-------------|
+| `GC_NOMAD_DOLT_SERVICE` | (unset) | Nomad service name resolved at alloc-start time via `nomadService`. Mutually exclusive with `GC_NOMAD_DOLT_HOST` / `GC_NOMAD_DOLT_PORT`. |
+
+Setting `GC_NOMAD_DOLT_SERVICE` together with either of the static vars
+is rejected at `NewProvider` time.
 
 ### Optional Service Registration
 

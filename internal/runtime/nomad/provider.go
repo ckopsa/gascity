@@ -61,8 +61,19 @@ type Provider struct {
 	// Managed Dolt alias for in-cluster pods. Mirrors the K8s
 	// managedServiceHost/Port fields so the same env-projection helpers
 	// produce a Nomad-compatible alias.
+	//
+	// Mutually exclusive with doltServiceName: when the service name is
+	// set, these are empty and the Dolt host/port are rendered into the
+	// alloc at start time via a Nomad template instead of being projected
+	// statically by the controller.
 	managedDoltHost string
 	managedDoltPort string
+
+	// doltServiceName, when non-empty, names a Nomad service that the
+	// alloc resolves at start time via `nomadService` in a template block.
+	// The rendered file is sourced as env (Envvars=true) so the agent task
+	// still observes GC_DOLT_HOST / GC_DOLT_PORT in its environment.
+	doltServiceName string
 
 	// secretTemplates lists nomadVar-driven Template blocks attached to the
 	// main task. Each template can render to an env-file (Envvars=true) or
@@ -115,9 +126,19 @@ type Provider struct {
 //   - GC_NOMAD_PREBAKED     — "true" skips workspace staging (default: false)
 //   - GC_NOMAD_KILL_TIMEOUT — duration between SIGINT and SIGKILL (default: 15s)
 //
-// Managed Dolt alias (projected into allocs as GC_DOLT_*):
+// Managed Dolt alias (projected into allocs as GC_DOLT_*). Two modes,
+// mutually exclusive:
+//
+// Static host/port (default; uses Consul-style aliases):
 //   - GC_NOMAD_DOLT_HOST — in-cluster Dolt host (default: "dolt.service.consul")
 //   - GC_NOMAD_DOLT_PORT — in-cluster Dolt port (default: "3307")
+//
+// Native Nomad service discovery (for clusters that register Dolt with
+// Nomad's `provider = "nomad"`):
+//   - GC_NOMAD_DOLT_SERVICE — Nomad service name; resolved at alloc-start
+//     time via a `nomadService` template that renders GC_DOLT_HOST /
+//     GC_DOLT_PORT into secrets/dolt.env. Setting this together with
+//     GC_NOMAD_DOLT_HOST or GC_NOMAD_DOLT_PORT is an error.
 //
 // Optional service registration:
 //   - GC_NOMAD_SERVICE_NAME — Nomad service name registered for the alloc
@@ -128,7 +149,7 @@ func NewProvider() (*Provider, error) {
 		return nil, err
 	}
 
-	host, port, err := managedNomadDoltAlias()
+	host, port, service, err := managedNomadDoltAlias()
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +198,7 @@ func NewProvider() (*Provider, error) {
 		prebaked:        os.Getenv("GC_NOMAD_PREBAKED") == "true",
 		managedDoltHost: host,
 		managedDoltPort: port,
+		doltServiceName: service,
 		serviceName:     strings.TrimSpace(os.Getenv("GC_NOMAD_SERVICE_NAME")),
 		serviceTags:     splitAndTrimEnv("GC_NOMAD_SERVICE_TAGS"),
 		killTimeout:     killTimeout,
@@ -185,16 +207,36 @@ func NewProvider() (*Provider, error) {
 	}, nil
 }
 
-func managedNomadDoltAlias() (string, string, error) {
-	host := strings.TrimSpace(os.Getenv("GC_NOMAD_DOLT_HOST"))
-	port := strings.TrimSpace(os.Getenv("GC_NOMAD_DOLT_PORT"))
+// managedNomadDoltAlias resolves the in-alloc Dolt endpoint configuration
+// from env. Two modes:
+//
+//   - Static: GC_NOMAD_DOLT_HOST / GC_NOMAD_DOLT_PORT, with Consul-style
+//     defaults. Returns (host, port, "").
+//   - Service discovery: GC_NOMAD_DOLT_SERVICE names a Nomad service.
+//     Returns ("", "", service); host/port are rendered into the alloc by
+//     a `nomadService` template at start time.
+//
+// The two modes are mutually exclusive — setting service together with
+// host or port is rejected.
+func managedNomadDoltAlias() (host, port, service string, err error) {
+	host = strings.TrimSpace(os.Getenv("GC_NOMAD_DOLT_HOST"))
+	port = strings.TrimSpace(os.Getenv("GC_NOMAD_DOLT_PORT"))
+	service = strings.TrimSpace(os.Getenv("GC_NOMAD_DOLT_SERVICE"))
+
+	if service != "" {
+		if host != "" || port != "" {
+			return "", "", "", fmt.Errorf("GC_NOMAD_DOLT_SERVICE is mutually exclusive with GC_NOMAD_DOLT_HOST and GC_NOMAD_DOLT_PORT")
+		}
+		return "", "", service, nil
+	}
+
 	switch {
 	case host == "" && port == "":
-		return allocManagedDoltHost, allocManagedDoltPort, nil
+		return allocManagedDoltHost, allocManagedDoltPort, "", nil
 	case host == "" || port == "":
-		return "", "", fmt.Errorf("requires both GC_NOMAD_DOLT_HOST and GC_NOMAD_DOLT_PORT when either is set")
+		return "", "", "", fmt.Errorf("requires both GC_NOMAD_DOLT_HOST and GC_NOMAD_DOLT_PORT when either is set")
 	default:
-		return host, port, nil
+		return host, port, "", nil
 	}
 }
 

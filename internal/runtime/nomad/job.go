@@ -90,7 +90,7 @@ func buildJob(name string, cfg runtime.Config, p *Provider) (*api.Job, error) {
 
 	tmuxCmd := buildAgentEntrypoint(cfg, allocWorkDir, ctrlCity, p.prebaked)
 
-	env, err := buildAllocEnv(cfg.Env, allocWorkDir, p.managedDoltHost, p.managedDoltPort)
+	env, err := buildAllocEnv(cfg.Env, allocWorkDir, p.managedDoltHost, p.managedDoltPort, p.doltServiceName)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +120,9 @@ func buildJob(name string, cfg runtime.Config, p *Provider) (*api.Job, error) {
 	}
 	if len(p.secretTemplates) > 0 {
 		mainTask.Templates = append(mainTask.Templates, p.secretTemplates...)
+	}
+	if p.doltServiceName != "" {
+		mainTask.Templates = append(mainTask.Templates, doltServiceTemplate(p.doltServiceName))
 	}
 
 	tg := &api.TaskGroup{
@@ -274,7 +277,12 @@ func buildAgentEntrypoint(cfg runtime.Config, allocWorkDir, ctrlCity string, pre
 // k8s.buildPodEnv: drops controller-only vars, remaps city/workdir paths to
 // alloc-side /workspace, and folds in the projected Dolt env so the canonical
 // GC_DOLT_* contract is consumed by agents unchanged.
-func buildAllocEnv(cfgEnv map[string]string, allocWorkDir, managedHost, managedPort string) (map[string]string, error) {
+//
+// When doltServiceName is non-empty the controller skips Dolt env
+// projection entirely; the agent's GC_DOLT_HOST / GC_DOLT_PORT come from
+// a `nomadService` template rendered into secrets/dolt.env (see
+// doltServiceTemplate and buildJob).
+func buildAllocEnv(cfgEnv map[string]string, allocWorkDir, managedHost, managedPort, doltServiceName string) (map[string]string, error) {
 	skip := map[string]bool{
 		"GC_BEADS":               true,
 		"GC_SESSION":             true,
@@ -312,19 +320,25 @@ func buildAllocEnv(cfgEnv map[string]string, allocWorkDir, managedHost, managedP
 		env[k] = val
 	}
 
-	projectedDolt, err := projectedAllocDoltEnv(cfgEnv, managedHost, managedPort)
-	if err != nil {
-		return nil, err
-	}
-	// Deterministic insertion order matches k8s.buildPodEnv's sort and keeps
-	// the resulting job spec stable across goroutines for fingerprint use.
-	dKeys := make([]string, 0, len(projectedDolt))
-	for k := range projectedDolt {
-		dKeys = append(dKeys, k)
-	}
-	sort.Strings(dKeys)
-	for _, k := range dKeys {
-		env[k] = projectedDolt[k]
+	// In service-discovery mode the Dolt host/port are unknown on the
+	// controller side and arrive at alloc-start via a template; skip the
+	// static projection so we don't bake stale or empty values into the
+	// task env.
+	if doltServiceName == "" {
+		projectedDolt, err := projectedAllocDoltEnv(cfgEnv, managedHost, managedPort)
+		if err != nil {
+			return nil, err
+		}
+		// Deterministic insertion order matches k8s.buildPodEnv's sort and keeps
+		// the resulting job spec stable across goroutines for fingerprint use.
+		dKeys := make([]string, 0, len(projectedDolt))
+		for k := range projectedDolt {
+			dKeys = append(dKeys, k)
+		}
+		sort.Strings(dKeys)
+		for _, k := range dKeys {
+			env[k] = projectedDolt[k]
+		}
 	}
 
 	env["GC_TMUX_SESSION"] = tmuxSession
@@ -482,6 +496,27 @@ func projectedAllocDoltEnv(cfgEnv map[string]string, managedHost, managedPort st
 		"BEADS_DOLT_SERVER_HOST": host,
 		"BEADS_DOLT_SERVER_PORT": port,
 	}, nil
+}
+
+// doltServiceTemplate returns the Nomad Template block that resolves a
+// Dolt endpoint via Nomad-native service discovery and writes GC_DOLT_HOST
+// / GC_DOLT_PORT into secrets/dolt.env, sourced as env (Envvars=true) so
+// the agent task observes them in its environment exactly as if they had
+// been projected statically by the controller.
+//
+// The template uses Nomad's `nomadService` function so the lookup hits the
+// Nomad service catalog rather than Consul.
+func doltServiceTemplate(name string) *api.Template {
+	body := fmt.Sprintf(
+		"GC_DOLT_HOST=\"{{ range nomadService %q }}{{ .Address }}{{ end }}\"\n"+
+			"GC_DOLT_PORT=\"{{ range nomadService %q }}{{ .Port }}{{ end }}\"\n",
+		name, name,
+	)
+	return &api.Template{
+		EmbeddedTmpl: stringPtr(body),
+		DestPath:     stringPtr("secrets/dolt.env"),
+		Envvars:      boolPtr(true),
+	}
 }
 
 // --- Small pointer helpers (Nomad's api uses pointer fields heavily). ---

@@ -417,8 +417,9 @@ NomadConfig holds native Nomad session provider settings.
 | `disk_mb` | integer |  | `1024` | DiskMB is the ephemeral disk size in MB. Default: 1024. |
 | `prebaked` | boolean |  |  | Prebaked skips workspace staging and the prestart sync task when true. Use with images that already contain the city tree under /workspace. |
 | `kill_timeout` | string |  | `15s` | KillTimeout is the grace period between SIGINT and SIGKILL. Duration string (e.g., "15s"). Default: "15s". |
-| `dolt_host` | string |  | `dolt.service.consul` | DoltHost is the in-cluster Dolt service alias projected into allocs. Default: "dolt.service.consul". |
-| `dolt_port` | string |  | `3307` | DoltPort is the in-cluster Dolt port projected into allocs. Default: "3307". |
+| `dolt_host` | string |  | `dolt.service.consul` | DoltHost is the in-cluster Dolt service alias projected into allocs. Default: "dolt.service.consul". Mutually exclusive with DoltService. |
+| `dolt_port` | string |  | `3307` | DoltPort is the in-cluster Dolt port projected into allocs. Default: "3307". Mutually exclusive with DoltService. |
+| `dolt_service` | string |  |  | DoltService, when set, treats the value as a Nomad service name and resolves the Dolt host/port at alloc-start time via a Nomad template using `nomadService`. Use this when the cluster registers Dolt with Nomad's native service provider rather than Consul. Mutually exclusive with DoltHost/DoltPort. |
 | `service_name` | string |  |  | ServiceName, when set, registers a Nomad service for the alloc so the dashboard can discover allocs via Consul/Nomad service catalog. |
 | `service_tags` | []string |  |  | ServiceTags are appended after "gc-agent" on the registered service. |
 
