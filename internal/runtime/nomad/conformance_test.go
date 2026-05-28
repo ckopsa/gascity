@@ -59,7 +59,7 @@ func TestNomadConformance(t *testing.T) {
 		t.Skip("GC_NOMAD_IMAGE not set")
 	}
 
-	ops, err := newRealNomadOps()
+	ops, err := newRealNomadOps("", "")
 	if err != nil {
 		t.Fatalf("newRealNomadOps: %v", err)
 	}

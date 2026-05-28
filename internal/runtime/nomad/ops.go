@@ -106,18 +106,46 @@ type realNomadOps struct {
 	client *api.Client
 }
 
+// resolveNomadConn determines the Nomad endpoint and ACL token from the
+// environment and the explicit config values (sourced from NomadConfig).
+// Env vars take precedence over config so operators can override per-machine
+// without editing city.toml. NOMAD_ADDR is required in practice: when neither
+// the env var nor the config address is set, this returns an error rather
+// than letting api.DefaultConfig silently fall back to http://127.0.0.1:4646.
+// The token is optional and may be empty.
+func resolveNomadConn(address, token string) (addr, tok string, err error) {
+	addr = strings.TrimSpace(os.Getenv("NOMAD_ADDR"))
+	if addr == "" {
+		addr = strings.TrimSpace(address)
+	}
+	if addr == "" {
+		return "", "", fmt.Errorf("nomad: NOMAD_ADDR is required")
+	}
+	tok = strings.TrimSpace(os.Getenv("NOMAD_TOKEN"))
+	if tok == "" {
+		tok = strings.TrimSpace(token)
+	}
+	return addr, tok, nil
+}
+
 // newRealNomadOps builds a realNomadOps using api.DefaultConfig, which reads
-// NOMAD_ADDR, NOMAD_TOKEN, NOMAD_NAMESPACE, NOMAD_REGION, and the TLS env
-// vars from the environment. NOMAD_ADDR is required in practice — without
-// it, api.DefaultConfig falls back to http://127.0.0.1:4646.
-func newRealNomadOps() (*realNomadOps, error) {
-	// DefaultConfig silently uses 127.0.0.1:4646 when NOMAD_ADDR is unset
-	// or empty. Callers run off-cluster, so misconfiguration should surface
-	// here rather than as obscure connection-refused errors later.
-	if strings.TrimSpace(os.Getenv("NOMAD_ADDR")) == "" {
-		return nil, fmt.Errorf("nomad: NOMAD_ADDR is required")
+// NOMAD_NAMESPACE, NOMAD_REGION, and the TLS env vars from the environment.
+// The address and token arguments (from NomadConfig) are applied on top so
+// city.toml can configure the provider without exporting NOMAD_ADDR /
+// NOMAD_TOKEN into the gc client's env; env still wins — see resolveNomadConn.
+func newRealNomadOps(address, token string) (*realNomadOps, error) {
+	addr, tok, err := resolveNomadConn(address, token)
+	if err != nil {
+		return nil, err
 	}
 	cfg := api.DefaultConfig()
+	// Override DefaultConfig's NOMAD_ADDR read so a config-supplied address
+	// replaces the 127.0.0.1:4646 fallback. When NOMAD_ADDR is set, addr
+	// already equals it, so this is a no-op and env still wins.
+	cfg.Address = addr
+	if tok != "" {
+		cfg.SecretID = tok
+	}
 	client, err := api.NewClient(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("nomad: creating client: %w", err)

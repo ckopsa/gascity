@@ -499,6 +499,77 @@ func TestCmdSessionNew_PoolTemplateCanonicalizesQualifiedAliasCollisions(t *test
 	}
 }
 
+// TestCmdSessionNew_NamedSessionUsesCanonicalRuntimeName is the le-pils.16
+// regression: `gc session new <named-session>` must create the session under
+// its canonical runtime session_name (and tag it as the configured named
+// session) so the session-provider mux can route it to the per-agent runtime
+// override (e.g. [named_session.session] provider="nomad"). Before the fix the
+// session was created with an adhoc "s-<beadID>" name that the mux — keyed by
+// NamedSessionRuntimeName — never matched, so the override was silently dropped
+// and the session fell back to the city default.
+func TestCmdSessionNew_NamedSessionUsesCanonicalRuntimeName(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
+	t.Setenv("GC_SESSION", "fake")
+
+	cityDir := t.TempDir()
+	t.Setenv("GC_CITY", cityDir)
+	writeNamedSessionOverrideCityTOML(t, cityDir)
+
+	var stdout, stderr bytes.Buffer
+	if code := cmdSessionNew([]string{"scribe"}, "", "", "", true, false, &stdout, &stderr); code != 0 {
+		t.Fatalf("cmdSessionNew(scribe) = %d, want 0; stderr=%s", code, stderr.String())
+	}
+
+	b := onlySessionBead(t, cityDir)
+
+	// "scribe" under the default session template sanitizes to "scribe" — the
+	// exact key wrapWithNamedSessionMux registers the override route under. An
+	// adhoc "s-<beadID>" name would silently miss that route.
+	if got := b.Metadata["session_name"]; got != "scribe" {
+		t.Fatalf("session_name = %q, want canonical %q (adhoc name misses the mux override route)", got, "scribe")
+	}
+	if got := b.Metadata["configured_named_session"]; got != "true" {
+		t.Fatalf("configured_named_session = %q, want \"true\"", got)
+	}
+	if got := b.Metadata["configured_named_identity"]; got != "scribe" {
+		t.Fatalf("configured_named_identity = %q, want \"scribe\"", got)
+	}
+}
+
+// writeNamedSessionOverrideCityTOML writes a city with a singleton named
+// session whose backing agent declares a per-agent runtime override. Mirrors
+// the production shape that exposed le-pils.16 (scribe on Nomad). With
+// GC_SESSION=fake the override is bypassed (env wins), so no Nomad backend is
+// constructed; the test asserts the canonical naming/tagging that lets the mux
+// route the override when it is in effect.
+func writeNamedSessionOverrideCityTOML(t *testing.T, dir string) {
+	t.Helper()
+	data := []byte(`[workspace]
+name = "test-city"
+
+[beads]
+provider = "file"
+
+[[agent]]
+name = "scribe"
+provider = "codex"
+start_command = "echo"
+
+[[named_session]]
+template = "scribe"
+
+[named_session.session]
+provider = "nomad"
+
+[named_session.session.nomad]
+image = "example/img:latest"
+datacenters = ["home"]
+`)
+	if err := os.WriteFile(filepath.Join(dir, "city.toml"), data, 0o644); err != nil {
+		t.Fatalf("WriteFile(city.toml): %v", err)
+	}
+}
+
 func TestCmdSessionNew_PoolTemplateBareAliasStillResolves(t *testing.T) {
 	t.Setenv("GC_BEADS", "file")
 	t.Setenv("GC_SESSION", "fake")

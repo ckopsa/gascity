@@ -632,7 +632,7 @@ func TestStartRequiresImage(t *testing.T) {
 
 func TestNewProviderRequiresNomadAddr(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "")
-	if _, err := NewProvider(); err == nil {
+	if _, err := NewProvider("", ""); err == nil {
 		t.Fatal("NewProvider with empty NOMAD_ADDR succeeded")
 	} else if !strings.Contains(err.Error(), "NOMAD_ADDR") {
 		t.Errorf("NewProvider error = %v, want NOMAD_ADDR mention", err)
@@ -643,7 +643,7 @@ func TestNewProviderDefaults(t *testing.T) {
 	clearNomadEnv(t)
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -709,7 +709,7 @@ func TestNewProviderEnvOverrides(t *testing.T) {
 	t.Setenv("GC_NOMAD_SERVICE_NAME", "gc-agent")
 	t.Setenv("GC_NOMAD_SERVICE_TAGS", "env=prod, team=platform")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -778,7 +778,7 @@ func TestNewProviderFallsBackToNomadNamespaceWhenGcUnset(t *testing.T) {
 	t.Setenv("NOMAD_NAMESPACE", "client-ns")
 	t.Setenv("NOMAD_REGION", "client-region")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -795,7 +795,7 @@ func TestNewProviderInvalidIntRejected(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 	t.Setenv("GC_NOMAD_CPU_MHZ", "not-a-number")
 
-	if _, err := NewProvider(); err == nil {
+	if _, err := NewProvider("", ""); err == nil {
 		t.Fatal("NewProvider succeeded with invalid GC_NOMAD_CPU_MHZ")
 	} else if !strings.Contains(err.Error(), "GC_NOMAD_CPU_MHZ") {
 		t.Errorf("error = %v, want GC_NOMAD_CPU_MHZ mention", err)
@@ -807,7 +807,7 @@ func TestNewProviderInvalidDurationRejected(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 	t.Setenv("GC_NOMAD_KILL_TIMEOUT", "forever")
 
-	if _, err := NewProvider(); err == nil {
+	if _, err := NewProvider("", ""); err == nil {
 		t.Fatal("NewProvider succeeded with invalid GC_NOMAD_KILL_TIMEOUT")
 	} else if !strings.Contains(err.Error(), "GC_NOMAD_KILL_TIMEOUT") {
 		t.Errorf("error = %v, want GC_NOMAD_KILL_TIMEOUT mention", err)
@@ -820,7 +820,7 @@ func TestNewProviderRejectsPartialDoltAlias(t *testing.T) {
 	t.Setenv("GC_NOMAD_DOLT_HOST", "dolt-prod.consul")
 	// GC_NOMAD_DOLT_PORT intentionally unset.
 
-	if _, err := NewProvider(); err == nil {
+	if _, err := NewProvider("", ""); err == nil {
 		t.Fatal("NewProvider succeeded with only GC_NOMAD_DOLT_HOST set")
 	} else if !strings.Contains(err.Error(), "GC_NOMAD_DOLT_HOST") || !strings.Contains(err.Error(), "GC_NOMAD_DOLT_PORT") {
 		t.Errorf("error = %v, want mention of both host+port", err)
@@ -836,7 +836,7 @@ func TestNewProviderDoltServiceMode(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 	t.Setenv("GC_NOMAD_DOLT_SERVICE", "dolt")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -877,7 +877,7 @@ func TestNewProviderStaticModeRejectsServiceCombo(t *testing.T) {
 				t.Setenv("GC_NOMAD_DOLT_PORT", tc.port)
 			}
 
-			_, err := NewProvider()
+			_, err := NewProvider("", "")
 			if err == nil {
 				t.Fatalf("NewProvider succeeded with GC_NOMAD_DOLT_SERVICE plus host=%q port=%q", tc.host, tc.port)
 			}
@@ -916,7 +916,7 @@ func TestNewProviderClaudeCredentialsVar(t *testing.T) {
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 	t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -936,7 +936,7 @@ func TestNewProviderClaudeCredentialsVarUnsetSkipsTemplate(t *testing.T) {
 	clearNomadEnv(t)
 	t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 
-	p, err := NewProvider()
+	p, err := NewProvider("", "")
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -962,7 +962,7 @@ func TestNewProviderClaudeCredentialModes(t *testing.T) {
 		t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 		t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
 
-		p, err := NewProvider()
+		p, err := NewProvider("", "")
 		if err != nil {
 			t.Fatalf("NewProvider: %v", err)
 		}
@@ -986,7 +986,7 @@ func TestNewProviderClaudeCredentialModes(t *testing.T) {
 		t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
 		t.Setenv("GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR", "nomad/jobs/agents/proton-pass")
 
-		p, err := NewProvider()
+		p, err := NewProvider("", "")
 		if err != nil {
 			t.Fatalf("NewProvider: %v", err)
 		}
@@ -1027,7 +1027,7 @@ func TestNewProviderClaudeCredentialModes(t *testing.T) {
 		t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
 		t.Setenv("GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR", "nomad/jobs/agents/proton-pass")
 
-		_, err := NewProvider()
+		_, err := NewProvider("", "")
 		if err == nil {
 			t.Fatal("NewProvider succeeded with both credential vars set")
 		}

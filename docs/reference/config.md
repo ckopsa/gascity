@@ -408,6 +408,8 @@ NomadConfig holds native Nomad session provider settings.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
+| `address` | string |  |  | Address is the Nomad HTTP endpoint (e.g. "https://nomad.example:4646"). Lets city.toml fully specify the provider without exporting NOMAD_ADDR into the gc client's env. Precedence: NOMAD_ADDR env &gt; this value, so operators can still override per-machine. When neither resolves, the provider errors rather than silently using http://127.0.0.1:4646. |
+| `token` | string |  |  | Token is the Nomad ACL token (mapped to the api client SecretID). Precedence: NOMAD_TOKEN env &gt; this value. Optional — omit for clusters without ACLs. |
 | `namespace` | string |  | `default` | Namespace is the Nomad namespace for agent jobs. Default: "default". |
 | `region` | string |  | `global` | Region is the Nomad region for agent jobs. Default: "global". |
 | `datacenters` | []string |  |  | Datacenters lists the datacenters jobs may target. Default: ["*"]. |

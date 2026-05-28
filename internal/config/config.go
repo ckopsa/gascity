@@ -1466,6 +1466,16 @@ type K8sConfig struct {
 // values. See engdocs/architecture/nomad-runtime.md for the full env-var
 // surface; the canonical loader is nomad.NewProvider.
 type NomadConfig struct {
+	// Address is the Nomad HTTP endpoint (e.g. "https://nomad.example:4646").
+	// Lets city.toml fully specify the provider without exporting NOMAD_ADDR
+	// into the gc client's env. Precedence: NOMAD_ADDR env > this value, so
+	// operators can still override per-machine. When neither resolves, the
+	// provider errors rather than silently using http://127.0.0.1:4646.
+	Address string `toml:"address,omitempty"`
+	// Token is the Nomad ACL token (mapped to the api client SecretID).
+	// Precedence: NOMAD_TOKEN env > this value. Optional — omit for clusters
+	// without ACLs.
+	Token string `toml:"token,omitempty"`
 	// Namespace is the Nomad namespace for agent jobs. Default: "default".
 	Namespace string `toml:"namespace,omitempty" jsonschema:"default=default"`
 	// Region is the Nomad region for agent jobs. Default: "global".
