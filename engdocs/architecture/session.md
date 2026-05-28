@@ -12,7 +12,7 @@ prompting, and observing sessions regardless of provider. It covers
 identity, pools, sandboxes, resume, and crash adoption. The runtime
 boundary lives in `internal/runtime/`; `runtime.Provider` is the
 low-level contract that pluggable providers (tmux, subprocess, exec,
-k8s, acp/auto/hybrid routing) implement. The surrounding pieces that
+k8s, nomad, acp/auto/hybrid routing) implement. The surrounding pieces that
 make the primitive usable at the product level are:
 
 - `internal/agent/` for session naming and startup hints
@@ -78,6 +78,7 @@ internal/runtime/runtime.go
    +--> subprocess
    +--> exec
    +--> k8s
+   +--> nomad
    +--> acp / auto / hybrid routing layers
    |
    v
@@ -96,6 +97,7 @@ internal/session/
    - subprocess launches a child process
    - exec delegates to a script
    - k8s creates or resumes a pod-backed session
+   - nomad registers a per-session Nomad job and waits for the alloc
 5. Shared helpers handle session fingerprinting, beacons, and startup-dialog
    dismissal where the provider supports it.
 
@@ -127,6 +129,8 @@ Optional provider extensions also live in `runtime/runtime.go`:
   [`internal/runtime/exec/`](https://github.com/gastownhall/gascity/tree/main/internal/runtime/exec/)
 - **k8s**: Kubernetes runtime in
   [`internal/runtime/k8s/`](https://github.com/gastownhall/gascity/tree/main/internal/runtime/k8s/)
+- **nomad**: Nomad runtime in
+  [`internal/runtime/nomad/`](https://github.com/gastownhall/gascity/tree/main/internal/runtime/nomad/) (see [Nomad Runtime](nomad-runtime.md))
 - **acp**, **auto**, **hybrid**: Routing/adaptation layers in
   [`internal/runtime/`](https://github.com/gastownhall/gascity/tree/main/internal/runtime/)
 
@@ -171,6 +175,7 @@ Optional provider extensions also live in `runtime/runtime.go`:
 | `internal/runtime/subprocess/` | Non-interactive subprocess runtime |
 | `internal/runtime/exec/` | Script-backed runtime provider |
 | `internal/runtime/k8s/` | Kubernetes-backed runtime provider |
+| `internal/runtime/nomad/` | Nomad-backed runtime provider |
 | `internal/runtime/acp/` | ACP-backed runtime provider |
 | `internal/runtime/auto/` | Automatic routing between runtime backends |
 | `internal/runtime/hybrid/` | Hybrid routing between local and remote backends |
@@ -286,5 +291,6 @@ For PRs that touch `internal/runtime/fingerprint.go`:
 - [Health Patrol](health-patrol.md) for liveness and drift handling
 - [Fingerprint Versioning](#fingerprint-versioning) for the version-bump and
   silent-rebaseline contract
+- [Nomad Runtime](nomad-runtime.md) for the per-provider configuration surface of the Nomad backend
 - [Prompt Templates](prompt-templates.md) for what gets delivered into
   sessions once they start

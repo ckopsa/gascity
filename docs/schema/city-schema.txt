@@ -1454,6 +1454,84 @@
       ],
       "description": "NamedSession defines a canonical persistent session backed by an agent template."
     },
+    "NomadConfig": {
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "Namespace is the Nomad namespace for agent jobs. Default: \"default\".",
+          "default": "default"
+        },
+        "region": {
+          "type": "string",
+          "description": "Region is the Nomad region for agent jobs. Default: \"global\".",
+          "default": "global"
+        },
+        "datacenters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Datacenters lists the datacenters jobs may target. Default: [\"*\"]."
+        },
+        "image": {
+          "type": "string",
+          "description": "Image is the container image for agents (required at Start time)."
+        },
+        "job_priority": {
+          "type": "integer",
+          "description": "JobPriority is the Nomad job priority (1-100). Default: 50.\nPointer type so BurntSushi/toml omits the zero value on marshal.",
+          "default": 50
+        },
+        "cpu_mhz": {
+          "type": "integer",
+          "description": "CPUMHz is the main task CPU reservation in MHz. Default: 500.",
+          "default": 500
+        },
+        "memory_mb": {
+          "type": "integer",
+          "description": "MemoryMB is the main task memory reservation in MB. Default: 1024.",
+          "default": 1024
+        },
+        "disk_mb": {
+          "type": "integer",
+          "description": "DiskMB is the ephemeral disk size in MB. Default: 1024.",
+          "default": 1024
+        },
+        "prebaked": {
+          "type": "boolean",
+          "description": "Prebaked skips workspace staging and the prestart sync task when true.\nUse with images that already contain the city tree under /workspace."
+        },
+        "kill_timeout": {
+          "type": "string",
+          "description": "KillTimeout is the grace period between SIGINT and SIGKILL.\nDuration string (e.g., \"15s\"). Default: \"15s\".",
+          "default": "15s"
+        },
+        "dolt_host": {
+          "type": "string",
+          "description": "DoltHost is the in-cluster Dolt service alias projected into allocs.\nDefault: \"dolt.service.consul\".",
+          "default": "dolt.service.consul"
+        },
+        "dolt_port": {
+          "type": "string",
+          "description": "DoltPort is the in-cluster Dolt port projected into allocs.\nDefault: \"3307\".",
+          "default": "3307"
+        },
+        "service_name": {
+          "type": "string",
+          "description": "ServiceName, when set, registers a Nomad service for the alloc so the\ndashboard can discover allocs via Consul/Nomad service catalog."
+        },
+        "service_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "ServiceTags are appended after \"gc-agent\" on the registered service."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "NomadConfig holds native Nomad session provider settings."
+    },
     "OptionChoice": {
       "properties": {
         "value": {
@@ -2193,11 +2271,15 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "Provider selects the session backend: \"fake\", \"fail\", \"subprocess\",\n\"acp\", \"exec:\u003cscript\u003e\", \"k8s\", or \"\" (default: tmux)."
+          "description": "Provider selects the session backend: \"fake\", \"fail\", \"subprocess\",\n\"acp\", \"exec:\u003cscript\u003e\", \"k8s\", \"nomad\", or \"\" (default: tmux)."
         },
         "k8s": {
           "$ref": "#/$defs/K8sConfig",
           "description": "K8s holds Kubernetes-specific settings for the native K8s provider."
+        },
+        "nomad": {
+          "$ref": "#/$defs/NomadConfig",
+          "description": "Nomad holds Nomad-specific settings for the native Nomad provider."
         },
         "acp": {
           "$ref": "#/$defs/ACPSessionConfig",

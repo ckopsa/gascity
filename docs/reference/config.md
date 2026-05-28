@@ -401,6 +401,27 @@ NamedSession defines a canonical persistent session backed by an agent template.
 | `dir` | string |  |  | Dir is the identity prefix for rig-scoped named sessions after pack expansion. Empty means city-scoped. |
 | `mode` | string |  |  | Mode controls controller behavior for this named session. "on_demand" (default): reserve identity and materialize when work or an explicit reference requires it. "always": keep the canonical session controller-managed. Enum: `on_demand`, `always` |
 
+## NomadConfig
+
+NomadConfig holds native Nomad session provider settings.
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `namespace` | string |  | `default` | Namespace is the Nomad namespace for agent jobs. Default: "default". |
+| `region` | string |  | `global` | Region is the Nomad region for agent jobs. Default: "global". |
+| `datacenters` | []string |  |  | Datacenters lists the datacenters jobs may target. Default: ["*"]. |
+| `image` | string |  |  | Image is the container image for agents (required at Start time). |
+| `job_priority` | integer |  | `50` | JobPriority is the Nomad job priority (1-100). Default: 50. Pointer type so BurntSushi/toml omits the zero value on marshal. |
+| `cpu_mhz` | integer |  | `500` | CPUMHz is the main task CPU reservation in MHz. Default: 500. |
+| `memory_mb` | integer |  | `1024` | MemoryMB is the main task memory reservation in MB. Default: 1024. |
+| `disk_mb` | integer |  | `1024` | DiskMB is the ephemeral disk size in MB. Default: 1024. |
+| `prebaked` | boolean |  |  | Prebaked skips workspace staging and the prestart sync task when true. Use with images that already contain the city tree under /workspace. |
+| `kill_timeout` | string |  | `15s` | KillTimeout is the grace period between SIGINT and SIGKILL. Duration string (e.g., "15s"). Default: "15s". |
+| `dolt_host` | string |  | `dolt.service.consul` | DoltHost is the in-cluster Dolt service alias projected into allocs. Default: "dolt.service.consul". |
+| `dolt_port` | string |  | `3307` | DoltPort is the in-cluster Dolt port projected into allocs. Default: "3307". |
+| `service_name` | string |  |  | ServiceName, when set, registers a Nomad service for the alloc so the dashboard can discover allocs via Consul/Nomad service catalog. |
+| `service_tags` | []string |  |  | ServiceTags are appended after "gc-agent" on the registered service. |
+
 ## OptionChoice
 
 OptionChoice is one allowed value for a "select" option.
@@ -643,8 +664,9 @@ SessionConfig holds session provider settings.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `provider` | string |  |  | Provider selects the session backend: "fake", "fail", "subprocess", "acp", "exec:&lt;script&gt;", "k8s", or "" (default: tmux). |
+| `provider` | string |  |  | Provider selects the session backend: "fake", "fail", "subprocess", "acp", "exec:&lt;script&gt;", "k8s", "nomad", or "" (default: tmux). |
 | `k8s` | K8sConfig |  |  | K8s holds Kubernetes-specific settings for the native K8s provider. |
+| `nomad` | NomadConfig |  |  | Nomad holds Nomad-specific settings for the native Nomad provider. |
 | `acp` | ACPSessionConfig |  |  | ACP holds settings for the ACP (Agent Client Protocol) session provider. |
 | `setup_timeout` | string |  | `10s` | SetupTimeout is the per-command/script timeout for session setup and pre_start commands. Duration string (e.g., "10s", "30s"). Defaults to "10s". |
 | `nudge_ready_timeout` | string |  | `10s` | NudgeReadyTimeout is how long to wait for the agent to be ready before sending nudge text. Duration string. Defaults to "10s". |

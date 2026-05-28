@@ -1163,10 +1163,12 @@ type BeadsConfig struct {
 // SessionConfig holds session provider settings.
 type SessionConfig struct {
 	// Provider selects the session backend: "fake", "fail", "subprocess",
-	// "acp", "exec:<script>", "k8s", or "" (default: tmux).
+	// "acp", "exec:<script>", "k8s", "nomad", or "" (default: tmux).
 	Provider string `toml:"provider,omitempty"`
 	// K8s holds Kubernetes-specific settings for the native K8s provider.
 	K8s K8sConfig `toml:"k8s,omitempty"`
+	// Nomad holds Nomad-specific settings for the native Nomad provider.
+	Nomad NomadConfig `toml:"nomad,omitempty"`
 	// ACP holds settings for the ACP (Agent Client Protocol) session provider.
 	ACP ACPSessionConfig `toml:"acp,omitempty"`
 	// SetupTimeout is the per-command/script timeout for session setup and
@@ -1354,6 +1356,47 @@ type K8sConfig struct {
 	// Prebaked skips init container staging and EmptyDir volumes when true.
 	// Use with images built by `gc build-image` that have city content baked in.
 	Prebaked bool `toml:"prebaked,omitempty"`
+}
+
+// NomadConfig holds native Nomad session provider settings.
+// Env vars (NOMAD_* for the client, GC_NOMAD_* for job spec) override TOML
+// values. See engdocs/architecture/nomad-runtime.md for the full env-var
+// surface; the canonical loader is nomad.NewProvider.
+type NomadConfig struct {
+	// Namespace is the Nomad namespace for agent jobs. Default: "default".
+	Namespace string `toml:"namespace,omitempty" jsonschema:"default=default"`
+	// Region is the Nomad region for agent jobs. Default: "global".
+	Region string `toml:"region,omitempty" jsonschema:"default=global"`
+	// Datacenters lists the datacenters jobs may target. Default: ["*"].
+	Datacenters []string `toml:"datacenters,omitempty"`
+	// Image is the container image for agents (required at Start time).
+	Image string `toml:"image,omitempty"`
+	// JobPriority is the Nomad job priority (1-100). Default: 50.
+	// Pointer type so BurntSushi/toml omits the zero value on marshal.
+	JobPriority *int `toml:"job_priority,omitempty" jsonschema:"default=50"`
+	// CPUMHz is the main task CPU reservation in MHz. Default: 500.
+	CPUMHz *int `toml:"cpu_mhz,omitempty" jsonschema:"default=500"`
+	// MemoryMB is the main task memory reservation in MB. Default: 1024.
+	MemoryMB *int `toml:"memory_mb,omitempty" jsonschema:"default=1024"`
+	// DiskMB is the ephemeral disk size in MB. Default: 1024.
+	DiskMB *int `toml:"disk_mb,omitempty" jsonschema:"default=1024"`
+	// Prebaked skips workspace staging and the prestart sync task when true.
+	// Use with images that already contain the city tree under /workspace.
+	Prebaked bool `toml:"prebaked,omitempty"`
+	// KillTimeout is the grace period between SIGINT and SIGKILL.
+	// Duration string (e.g., "15s"). Default: "15s".
+	KillTimeout string `toml:"kill_timeout,omitempty" jsonschema:"default=15s"`
+	// DoltHost is the in-cluster Dolt service alias projected into allocs.
+	// Default: "dolt.service.consul".
+	DoltHost string `toml:"dolt_host,omitempty" jsonschema:"default=dolt.service.consul"`
+	// DoltPort is the in-cluster Dolt port projected into allocs.
+	// Default: "3307".
+	DoltPort string `toml:"dolt_port,omitempty" jsonschema:"default=3307"`
+	// ServiceName, when set, registers a Nomad service for the alloc so the
+	// dashboard can discover allocs via Consul/Nomad service catalog.
+	ServiceName string `toml:"service_name,omitempty"`
+	// ServiceTags are appended after "gc-agent" on the registered service.
+	ServiceTags []string `toml:"service_tags,omitempty"`
 }
 
 // MailConfig holds mail provider settings.

@@ -26,6 +26,7 @@ import (
 	sessionexec "github.com/gastownhall/gascity/internal/runtime/exec"
 	sessionhybrid "github.com/gastownhall/gascity/internal/runtime/hybrid"
 	sessionk8s "github.com/gastownhall/gascity/internal/runtime/k8s"
+	sessionnomad "github.com/gastownhall/gascity/internal/runtime/nomad"
 	sessionsubprocess "github.com/gastownhall/gascity/internal/runtime/subprocess"
 	sessiontmux "github.com/gastownhall/gascity/internal/runtime/tmux"
 	"github.com/gastownhall/gascity/internal/session"
@@ -116,6 +117,7 @@ func providerStateDir(providerName, cityPath string) string {
 //   - "acp" → ACP (Agent Client Protocol) JSON-RPC over stdio
 //   - "exec:<script>" → user-supplied script (absolute path or PATH lookup)
 //   - "k8s" → native Kubernetes provider (client-go)
+//   - "nomad" → native Nomad provider (hashicorp/nomad/api client)
 //   - default → real tmux provider
 func newSessionProviderByName(name string, sc config.SessionConfig, cityName, cityPath string) (runtime.Provider, error) {
 	if strings.HasPrefix(name, "exec:") {
@@ -143,6 +145,8 @@ func newSessionProviderByName(name string, sc config.SessionConfig, cityName, ci
 		return sessionacp.NewProvider(cfg), nil
 	case "k8s":
 		return sessionk8s.NewProvider()
+	case "nomad":
+		return sessionnomad.NewProvider()
 	case "hybrid":
 		return newHybridProvider(sc, cityName, cityPath)
 	default:
