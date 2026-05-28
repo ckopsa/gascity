@@ -27,6 +27,7 @@ import (
 	sessionhybrid "github.com/gastownhall/gascity/internal/runtime/hybrid"
 	sessionk8s "github.com/gastownhall/gascity/internal/runtime/k8s"
 	sessionnomad "github.com/gastownhall/gascity/internal/runtime/nomad"
+	"github.com/gastownhall/gascity/internal/runtime/sessionmux"
 	sessionsubprocess "github.com/gastownhall/gascity/internal/runtime/subprocess"
 	sessiontmux "github.com/gastownhall/gascity/internal/runtime/tmux"
 	"github.com/gastownhall/gascity/internal/session"
@@ -230,15 +231,61 @@ func newSessionProviderFromContextWithError(ctx sessionProviderContext, sessionB
 			if requireACPWrapper {
 				return nil, fmt.Errorf("acp provider: %w", acpErr)
 			}
-			return sp, nil
+			return wrapWithNamedSessionMux(sp, ctx)
 		}
 		autoSP := sessionauto.New(sp, acpSP)
 		for _, sessName := range configuredACPRouteNames(sessionBeads, ctx.cityName, ctx.cfg) {
 			autoSP.RouteACP(sessName)
 		}
-		return autoSP, nil
+		return wrapWithNamedSessionMux(autoSP, ctx)
 	}
-	return sp, nil
+	return wrapWithNamedSessionMux(sp, ctx)
+}
+
+// wrapWithNamedSessionMux returns a multiplexing provider when one or
+// more named sessions declare a runtime override that differs from the
+// city-level default. The returned mux uses cityDefault as its default
+// backend and routes overridden sessions to their own provider
+// instances. When no overrides are present, cityDefault is returned
+// unchanged so cities without per-session runtime divergence pay no
+// indirection cost.
+func wrapWithNamedSessionMux(cityDefault runtime.Provider, ctx sessionProviderContext) (runtime.Provider, error) {
+	if ctx.cfg == nil || len(ctx.cfg.NamedSessions) == 0 {
+		return cityDefault, nil
+	}
+	overrides := map[string]runtime.Provider{}
+	type pendingRoute struct {
+		runtimeName string
+		provider    runtime.Provider
+	}
+	var routes []pendingRoute
+	for i := range ctx.cfg.NamedSessions {
+		ns := &ctx.cfg.NamedSessions[i]
+		effective := ns.EffectiveProvider(ctx.cfg, os.Getenv)
+		if effective == "" || effective == ctx.providerName {
+			continue
+		}
+		effectiveSC := ns.EffectiveSessionConfig(ctx.cfg)
+		runtimeName := config.NamedSessionRuntimeName(ctx.cityName, ctx.cfg.Workspace, ns.QualifiedName())
+		sp, ok := overrides[effective]
+		if !ok {
+			built, err := buildSessionProviderByName(effective, effectiveSC, ctx.cityName, ctx.cityPath)
+			if err != nil {
+				return nil, fmt.Errorf("named_session %q: build %q provider: %w", ns.QualifiedName(), effective, err)
+			}
+			overrides[effective] = built
+			sp = built
+		}
+		routes = append(routes, pendingRoute{runtimeName: runtimeName, provider: sp})
+	}
+	if len(routes) == 0 {
+		return cityDefault, nil
+	}
+	mux := sessionmux.New(cityDefault)
+	for _, r := range routes {
+		mux.RouteTo(r.runtimeName, r.provider)
+	}
+	return mux, nil
 }
 
 func agentSessionCreateTransport(cfg *config.City, agentCfg config.Agent) string {

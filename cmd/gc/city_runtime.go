@@ -1528,15 +1528,27 @@ func (cr *CityRuntime) reloadConfigTraced(
 	nextSp := cr.sp
 	nextDops := cr.dops
 	providerChanged := false
+	overridesChanged := false
+	var changedOverrideSessions []string
 
-	// Detect session provider change.
+	// Detect session provider change. City-default change AND any change
+	// to per-named-session provider overrides both trigger a rebuild — the
+	// mux is constructed once with the full override topology, and any
+	// divergence means we have to swap the whole sp so routes resolve to
+	// the right backends.
 	newProviderName := nextCfg.Session.Provider
 	pendingProviderName := *lastProviderName
 	if v := os.Getenv("GC_SESSION"); v != "" {
 		newProviderName = v
 	}
-	if newProviderName != *lastProviderName {
-		newSp, spErr := newSessionProviderByName(newProviderName, nextCfg.Session, cr.cityName, cr.cityPath)
+	cityDefaultChanged := newProviderName != *lastProviderName
+	oldOverrides := effectiveNamedSessionProviders(cr.cfg, cr.cityName, *lastProviderName, os.Getenv)
+	newOverrides := effectiveNamedSessionProviders(nextCfg, cr.cityName, newProviderName, os.Getenv)
+	changedOverrideSessions = diffOverrideSessions(oldOverrides, newOverrides)
+	overridesChanged = len(changedOverrideSessions) > 0
+	if cityDefaultChanged || overridesChanged {
+		spCtx := sessionProviderContextForCity(nextCfg, cr.cityPath, newProviderName)
+		newSp, spErr := newSessionProviderFromContextWithError(spCtx, nil)
 		if spErr != nil {
 			appendWarning(fmt.Sprintf("new session provider %q: %v (keeping old provider)", newProviderName, spErr))
 		} else {
@@ -1618,10 +1630,37 @@ func (cr *CityRuntime) reloadConfigTraced(
 				Warnings: warnings,
 			}
 		}
-		if len(running) > 0 {
+		// Two-tier drain: city-default change drains every session whose
+		// effective provider was the old default (no override), since
+		// those now point at a different backend. Per-named-session
+		// override changes drain only the specific sessions whose backend
+		// flipped — leaving the city-default-backed agents untouched
+		// when their backend didn't change.
+		var drainTargets []string
+		if cityDefaultChanged {
+			for _, name := range running {
+				if _, hasOverride := oldOverrides[name]; hasOverride {
+					continue
+				}
+				drainTargets = append(drainTargets, name)
+			}
+		}
+		if overridesChanged {
+			changedSet := make(map[string]bool, len(changedOverrideSessions))
+			for _, n := range changedOverrideSessions {
+				changedSet[n] = true
+			}
+			for _, name := range running {
+				if changedSet[name] {
+					drainTargets = append(drainTargets, name)
+				}
+			}
+		}
+		drainTargets = dedupStringSlice(drainTargets)
+		if len(drainTargets) > 0 {
 			fmt.Fprintf(cr.stdout, "Provider changed (%s → %s), stopping %d agent(s)...\n", //nolint:errcheck
-				displayProviderName(*lastProviderName), displayProviderName(pendingProviderName), len(running))
-			gracefulStopAll(running, cr.sp, nextCfg.Daemon.ShutdownTimeoutDuration(), cr.rec, cr.cfg, cr.cityBeadStore(), cr.stdout, cr.stderr)
+				displayProviderName(*lastProviderName), displayProviderName(pendingProviderName), len(drainTargets))
+			gracefulStopAll(drainTargets, cr.sp, nextCfg.Daemon.ShutdownTimeoutDuration(), cr.rec, cr.cfg, cr.cityBeadStore(), cr.stdout, cr.stderr)
 		}
 		cr.rec.Record(events.Event{
 			Type:    events.ProviderSwapped,
@@ -1999,8 +2038,9 @@ func (cr *CityRuntime) beadReconcileTick(ctx context.Context, result DesiredStat
 			if !trace.detailEnabled(template) {
 				continue
 			}
+			agentCopy := agent
 			trace.RecordTemplateConfigSnapshot(template, map[string]any{
-				"provider":            firstNonEmpty(agent.Provider, cr.cfg.Session.Provider),
+				"provider":            firstNonEmpty(agent.Provider, effectiveProviderForAgent(cr.cfg, &agentCopy)),
 				"session":             agent.Session,
 				"work_dir":            agent.WorkDir,
 				"dir":                 agent.Dir,

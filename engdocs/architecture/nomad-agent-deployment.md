@@ -59,10 +59,35 @@ in
 [`cmd/gc/providers.go`](https://github.com/gastownhall/gascity/blob/main/cmd/gc/providers.go)'s
 `newSessionProviderByName`.
 
-Individual agents inherit the city's session provider — there is no
-per-agent `provider = "nomad"` override. Per-agent overrides live in
-`agent.toml` (e.g. `min_active_sessions`, `max_active_sessions`), but
-the runtime choice is a city-level decision.
+### Per-agent override via `named_session`
+
+A named session can pin its own `provider` (and the rest of the
+[`SessionConfig`](https://github.com/gastownhall/gascity/blob/main/internal/config/config.go)
+block) so one agent runs on Nomad while the city default stays on tmux
+(or vice versa):
+
+```toml
+[session]
+provider = "tmux"
+
+[[named_session]]
+template = "dog"
+mode = "always"
+
+[named_session.session]
+provider = "nomad"
+```
+
+At runtime the city's session provider is a [`sessionmux.Provider`](https://github.com/gastownhall/gascity/blob/main/internal/runtime/sessionmux/sessionmux.go)
+that routes per session name: sessions with an override dispatch to a
+dedicated backend instance (one shared instance per distinct override
+provider), all other sessions fall through to the city-level default.
+Precedence: `GC_SESSION` env > `[named_session.session].provider` >
+`[session].provider`.
+
+When you change a `[named_session.session]` override and reload
+(`gc reload` or signal the supervisor), only the affected sessions
+drain — agents on the city default keep running uninterrupted.
 
 ## 3. Configuration: env vars are the active surface
 

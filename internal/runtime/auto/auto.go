@@ -43,6 +43,14 @@ func New(defaultSP, acpSP runtime.Provider) *Provider {
 	}
 }
 
+// DefaultBackend returns the non-ACP backend so callers walking a
+// composite provider chain (e.g., to reach a per-session multiplexer
+// underneath an ACP wrapper) can recurse without type-asserting on
+// internal layout.
+func (p *Provider) DefaultBackend() runtime.Provider {
+	return p.defaultSP
+}
+
 // RouteACP registers a session name to use the ACP backend.
 // Must be called before Start for that session.
 func (p *Provider) RouteACP(name string) {

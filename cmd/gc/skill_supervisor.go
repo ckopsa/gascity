@@ -64,7 +64,7 @@ func runStage1SkillMaterialization(cityPath string, cfg *config.City, stderr io.
 
 	for i := range cfg.Agents {
 		agent := &cfg.Agents[i]
-		if !canStage1Materialize(cfg.Session.Provider, agent) {
+		if !canStage1Materialize(effectiveProviderForAgent(cfg, agent), agent) {
 			continue
 		}
 		provider := effectiveAgentProviderFamily(agent, cfg.Workspace.Provider, cfg.Providers)

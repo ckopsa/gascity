@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/gastownhall/gascity/internal/beads"
@@ -196,6 +198,34 @@ func newAgentBuildParams(cityName, cityPath string, cfg *config.City, sp runtime
 
 func (p *agentBuildParams) sharedSkillCatalogForAgent(agent *config.Agent) *materialize.CityCatalog {
 	return p.sharedSkillCatalogSnapshotForAgent(agent)
+}
+
+// effectiveProviderForAgent returns the effective session-provider name
+// for the given agent. When a named_session declares a per-agent
+// override, that takes precedence over the city default; GC_SESSION env
+// wins over both. Used by skill/MCP staging decisions that historically
+// relied on the city-level p.sessionProvider field.
+//
+// When no named_session override applies, falls back to p.sessionProvider
+// rather than p.city.Session.Provider — tests construct agentBuildParams
+// directly and set sessionProvider without populating city.Session.
+// In production they are the same value (see newAgentBuildParams).
+func (p *agentBuildParams) effectiveProviderForAgent(agent *config.Agent) string {
+	if p == nil {
+		return ""
+	}
+	if agent == nil {
+		return p.sessionProvider
+	}
+	if v := strings.TrimSpace(os.Getenv("GC_SESSION")); v != "" {
+		return v
+	}
+	if ns := namedSessionForAgent(p.city, agent); ns != nil {
+		if v := strings.TrimSpace(ns.Session.Provider); v != "" {
+			return v
+		}
+	}
+	return p.sessionProvider
 }
 
 func (p *agentBuildParams) sharedSkillCatalogSnapshotForAgent(agent *config.Agent) *materialize.CityCatalog {

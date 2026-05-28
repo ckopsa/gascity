@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/events"
 	"github.com/gastownhall/gascity/internal/runtime"
+	"github.com/gastownhall/gascity/internal/runtime/sessionmux"
 )
 
 func TestTmuxConfigFromSessionDefaultsSocketToCityName(t *testing.T) {
@@ -939,6 +941,242 @@ func TestLoadProviderSessionSnapshotLoadsOpenACPAgents(t *testing.T) {
 	}
 	if got := snapshot.FindSessionNameByTemplate("reviewer"); got != "custom-reviewer" {
 		t.Fatalf("snapshot.FindSessionNameByTemplate(reviewer) = %q, want %q", got, "custom-reviewer")
+	}
+}
+
+// TestNewSessionProvider_NamedSessionOverrideMuxesDistinctBackends covers
+// the per-agent provider override end-to-end at the runtime resolver
+// layer: a city declares provider="fake" with one named_session that
+// overrides session.provider="subprocess". The resulting provider must
+// be a sessionmux that routes the overridden session to a backend built
+// for "subprocess" while every other session still goes to the city
+// default "fake" backend — and Start calls on both names within the same
+// tick must instantiate sessions on the respective backends.
+func TestNewSessionProvider_NamedSessionOverrideMuxesDistinctBackends(t *testing.T) {
+	oldBuild := buildSessionProviderByName
+	t.Cleanup(func() { buildSessionProviderByName = oldBuild })
+
+	defaultSP := runtime.NewFake()
+	overrideSP := runtime.NewFake()
+	buildCalls := map[string]int{}
+	buildSessionProviderByName = func(name string, _ config.SessionConfig, _, _ string) (runtime.Provider, error) {
+		buildCalls[name]++
+		switch name {
+		case "fake":
+			return defaultSP, nil
+		case "subprocess":
+			return overrideSP, nil
+		}
+		return nil, errors.New("unexpected provider name: " + name)
+	}
+
+	cfg := &config.City{
+		Workspace: config.Workspace{Name: "mixed-city"},
+		Session:   config.SessionConfig{Provider: "fake"},
+		Agents: []config.Agent{
+			{Name: "dog"},
+			{Name: "mentor"},
+		},
+		NamedSessions: []config.NamedSession{
+			{
+				Name:     "dog",
+				Template: "dog",
+				Session:  config.SessionConfig{Provider: "subprocess"},
+			},
+		},
+	}
+
+	ctx := sessionProviderContextForCity(cfg, t.TempDir(), "fake")
+	sp, err := newSessionProviderFromContextWithError(ctx, nil)
+	if err != nil {
+		t.Fatalf("newSessionProviderFromContextWithError: %v", err)
+	}
+
+	mux, ok := sp.(*sessionmux.Provider)
+	if !ok {
+		t.Fatalf("provider = %T, want *sessionmux.Provider when a named_session overrides the city default", sp)
+	}
+
+	if buildCalls["fake"] != 1 {
+		t.Fatalf("fake provider built %d times, want 1", buildCalls["fake"])
+	}
+	if buildCalls["subprocess"] != 1 {
+		t.Fatalf("subprocess provider built %d times, want 1 (per-session override)", buildCalls["subprocess"])
+	}
+
+	overrideName := config.NamedSessionRuntimeName("mixed-city", cfg.Workspace, "dog")
+	if mux.RoutedBackend(overrideName) != overrideSP {
+		t.Fatalf("RoutedBackend(%q) did not point at the override backend", overrideName)
+	}
+
+	mentorName := config.NamedSessionRuntimeName("mixed-city", cfg.Workspace, "mentor")
+	if mux.RoutedBackend(mentorName) != nil {
+		t.Fatalf("non-overridden session %q should route to default (nil RoutedBackend), got %T", mentorName, mux.RoutedBackend(mentorName))
+	}
+
+	if err := sp.Start(context.Background(), overrideName, runtime.Config{}); err != nil {
+		t.Fatalf("Start(%q): %v", overrideName, err)
+	}
+	if err := sp.Start(context.Background(), mentorName, runtime.Config{}); err != nil {
+		t.Fatalf("Start(%q): %v", mentorName, err)
+	}
+
+	if !overrideSP.IsRunning(overrideName) {
+		t.Fatalf("override session %q not started on subprocess backend", overrideName)
+	}
+	if defaultSP.IsRunning(overrideName) {
+		t.Fatalf("override session %q leaked to default backend", overrideName)
+	}
+	if !defaultSP.IsRunning(mentorName) {
+		t.Fatalf("default session %q not started on fake backend", mentorName)
+	}
+	if overrideSP.IsRunning(mentorName) {
+		t.Fatalf("default session %q leaked to subprocess backend", mentorName)
+	}
+}
+
+// TestNewSessionProvider_NoOverridesReturnsPlainDefault asserts the
+// fast path: when no named_session declares an override, the mux is
+// not introduced — the city default provider is returned unchanged so
+// cities without per-session divergence pay no indirection cost.
+func TestNewSessionProvider_NoOverridesReturnsPlainDefault(t *testing.T) {
+	oldBuild := buildSessionProviderByName
+	t.Cleanup(func() { buildSessionProviderByName = oldBuild })
+
+	defaultSP := runtime.NewFake()
+	buildSessionProviderByName = func(name string, _ config.SessionConfig, _, _ string) (runtime.Provider, error) {
+		if name != "fake" {
+			return nil, errors.New("unexpected provider name: " + name)
+		}
+		return defaultSP, nil
+	}
+
+	cfg := &config.City{
+		Workspace: config.Workspace{Name: "plain-city"},
+		Session:   config.SessionConfig{Provider: "fake"},
+		Agents:    []config.Agent{{Name: "mayor"}},
+		NamedSessions: []config.NamedSession{
+			{Name: "mayor", Template: "mayor"}, // No override block.
+		},
+	}
+
+	ctx := sessionProviderContextForCity(cfg, t.TempDir(), "fake")
+	sp, err := newSessionProviderFromContextWithError(ctx, nil)
+	if err != nil {
+		t.Fatalf("newSessionProviderFromContextWithError: %v", err)
+	}
+	if sp != defaultSP {
+		t.Fatalf("provider = %T, want the plain default (no mux wrap when overrides absent)", sp)
+	}
+}
+
+// TestEffectiveProviderForAgent_ResolutionPrecedence covers the
+// per-agent helper that all production sites (skill_supervisor,
+// template_resolve, mcp_integration) now consult instead of the
+// city-level cfg.Session.Provider field.
+func TestEffectiveProviderForAgent_ResolutionPrecedence(t *testing.T) {
+	cfg := &config.City{
+		Session: config.SessionConfig{Provider: "tmux"},
+		Agents: []config.Agent{
+			{Name: "dog"},
+			{Name: "mentor"},
+		},
+		NamedSessions: []config.NamedSession{
+			{
+				Name:     "dog",
+				Template: "dog",
+				Session:  config.SessionConfig{Provider: "nomad"},
+			},
+		},
+	}
+
+	t.Run("override applies to matched agent", func(t *testing.T) {
+		got := effectiveProviderForAgent(cfg, &cfg.Agents[0])
+		if got != "nomad" {
+			t.Fatalf("dog effective provider = %q, want nomad (per-session override)", got)
+		}
+	})
+
+	t.Run("unmatched agent falls back to city default", func(t *testing.T) {
+		got := effectiveProviderForAgent(cfg, &cfg.Agents[1])
+		if got != "tmux" {
+			t.Fatalf("mentor effective provider = %q, want tmux (no override → city default)", got)
+		}
+	})
+
+	t.Run("GC_SESSION env wins over all", func(t *testing.T) {
+		t.Setenv("GC_SESSION", "subprocess")
+		got := effectiveProviderForAgent(cfg, &cfg.Agents[0])
+		if got != "subprocess" {
+			t.Fatalf("env override produced %q, want subprocess", got)
+		}
+	})
+
+	t.Run("nil city returns env when set, else empty", func(t *testing.T) {
+		if err := os.Unsetenv("GC_SESSION"); err != nil {
+			t.Fatalf("Unsetenv(GC_SESSION): %v", err)
+		}
+		if got := effectiveProviderForAgent(nil, &cfg.Agents[0]); got != "" {
+			t.Fatalf("nil cfg without env = %q, want empty", got)
+		}
+		t.Setenv("GC_SESSION", "exec:/usr/bin/true")
+		if got := effectiveProviderForAgent(nil, &cfg.Agents[0]); got != "exec:/usr/bin/true" {
+			t.Fatalf("nil cfg with env = %q, want env value", got)
+		}
+	})
+}
+
+// TestEffectiveNamedSessionProviders_TopologyDiff covers the helper
+// the hot-reload path uses to detect when the per-session override
+// topology has changed between two configs.
+func TestEffectiveNamedSessionProviders_TopologyDiff(t *testing.T) {
+	mk := func(overrides map[string]string) *config.City {
+		cfg := &config.City{
+			Workspace: config.Workspace{Name: "c"},
+			Session:   config.SessionConfig{Provider: "tmux"},
+		}
+		for name, prov := range overrides {
+			cfg.NamedSessions = append(cfg.NamedSessions, config.NamedSession{
+				Name:     name,
+				Template: name,
+				Session:  config.SessionConfig{Provider: prov},
+			})
+		}
+		return cfg
+	}
+
+	envEmpty := func(string) string { return "" }
+
+	old := effectiveNamedSessionProviders(mk(map[string]string{"dog": "nomad"}), "c", "tmux", envEmpty)
+	next := effectiveNamedSessionProviders(mk(map[string]string{"dog": "nomad", "scribe": "subprocess"}), "c", "tmux", envEmpty)
+	changed := diffOverrideSessions(old, next)
+	if len(changed) != 1 {
+		t.Fatalf("diff len = %d, want 1 (scribe added)", len(changed))
+	}
+	wantScribe := config.NamedSessionRuntimeName("c", config.Workspace{Name: "c"}, "scribe")
+	if changed[0] != wantScribe {
+		t.Fatalf("diff[0] = %q, want %q", changed[0], wantScribe)
+	}
+
+	// Same topology → no changes.
+	if diff := diffOverrideSessions(next, next); diff != nil {
+		t.Fatalf("identity diff = %v, want nil", diff)
+	}
+
+	// Provider flip on existing override is detected.
+	flipped := effectiveNamedSessionProviders(
+		mk(map[string]string{"dog": "subprocess"}), "c", "tmux", envEmpty,
+	)
+	if diff := diffOverrideSessions(old, flipped); len(diff) != 1 {
+		t.Fatalf("flip diff = %v, want 1 entry", diff)
+	}
+
+	// Overrides equal to city default are not included.
+	noOverride := effectiveNamedSessionProviders(
+		mk(map[string]string{"dog": "tmux"}), "c", "tmux", envEmpty,
+	)
+	if len(noOverride) != 0 {
+		t.Fatalf("override matching city default counted: %v", noOverride)
 	}
 }
 
