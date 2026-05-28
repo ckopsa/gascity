@@ -94,6 +94,10 @@ func buildJob(name string, cfg runtime.Config, p *Provider) (*api.Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.claudePassCliPATVar != "" {
+		env["PROTON_PASS_KEY_PROVIDER"] = "fs"
+		env["PROTON_PASS_SESSION_DIR"] = "/tmp/pass-agent-" + SanitizeJobID(name)
+	}
 
 	mainTask := &api.Task{
 		Name:   taskNameAgent,
@@ -515,6 +519,28 @@ func claudeCredentialsTemplate(path string) *api.Template {
 	return &api.Template{
 		EmbeddedTmpl: stringPtr(body),
 		DestPath:     stringPtr("secrets/claude/.credentials.json"),
+		Perms:        stringPtr("0600"),
+	}
+}
+
+// claudePassCliPATTemplate returns the Nomad Template block that renders a
+// Proton Pass Personal Access Token from a Nomad variable as the
+// PROTON_PASS_PERSONAL_ACCESS_TOKEN env var (Envvars=true) in the agent
+// task. The in-alloc entrypoint then runs `pass-cli login` with that PAT
+// and fetches Claude credentials directly from Proton Pass, in place of
+// the direct-mount path used by claudeCredentialsTemplate.
+//
+// The variable at `path` is expected to carry an item `pat` whose value is
+// the verbatim token. The `with` guard renders the var line empty (rather
+// than erroring) when the variable or item is missing, so jobs without a
+// seeded PAT still start cleanly — the agent then fails pass-cli login in
+// tmux instead of blocking placement.
+func claudePassCliPATTemplate(path string) *api.Template {
+	body := fmt.Sprintf(`PROTON_PASS_PERSONAL_ACCESS_TOKEN="{{ with nomadVar %q }}{{ .pat }}{{ end }}"`+"\n", path)
+	return &api.Template{
+		EmbeddedTmpl: stringPtr(body),
+		DestPath:     stringPtr("secrets/proton-pass-pat.env"),
+		Envvars:      boolPtr(true),
 		Perms:        stringPtr("0600"),
 	}
 }

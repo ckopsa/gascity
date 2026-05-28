@@ -1408,7 +1408,16 @@ type NomadConfig struct {
 	// from that variable into secrets/claude/.credentials.json, which the
 	// agent entrypoint copies to $HOME/.claude/. Seed via
 	// `nomad var put <path> credentials_json=@~/.claude/.credentials.json`.
+	// Mutually exclusive with ClaudePassCliPATVar.
 	ClaudeCredentialsVar string `toml:"claude_credentials_var,omitempty"`
+	// ClaudePassCliPATVar, when set, names a Nomad variable path holding a
+	// Proton Pass Personal Access Token. A template renders item `pat` from
+	// that variable as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's
+	// environment, so the in-alloc agent can use pass-cli to fetch its own
+	// secrets at startup. Setting this also projects
+	// PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-<session>.
+	// Mutually exclusive with ClaudeCredentialsVar.
+	ClaudePassCliPATVar string `toml:"claude_pass_cli_pat_var,omitempty"`
 }
 
 // MailConfig holds mail provider settings.

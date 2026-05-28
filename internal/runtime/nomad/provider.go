@@ -89,7 +89,22 @@ type Provider struct {
 	// NewProvider attaches a template that renders the item into
 	// secrets/claude/.credentials.json — buildAgentEntrypoint's credCopy step
 	// then copies it into $HOME/.claude/ at task start.
+	//
+	// Mutually exclusive with claudePassCliPATVar.
 	claudeCredentialsVar string
+
+	// claudePassCliPATVar names the Nomad variable holding a Proton Pass
+	// Personal Access Token. The variable is expected to carry an item `pat`
+	// whose value is the verbatim PAT string. When non-empty, NewProvider
+	// attaches a template that renders the PAT as
+	// PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's environment
+	// (Envvars=true), and buildJob also projects static env vars
+	// PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-<session>
+	// so the in-alloc agent can use pass-cli to fetch Claude credentials at
+	// startup instead of receiving them pre-staged.
+	//
+	// Mutually exclusive with claudeCredentialsVar.
+	claudePassCliPATVar string
 
 	// Optional service registration via Nomad's native provider (the K8s
 	// provider relies on labels + listPods; Nomad services give equivalent
@@ -153,12 +168,20 @@ type Provider struct {
 //   - GC_NOMAD_SERVICE_NAME — Nomad service name registered for the alloc
 //   - GC_NOMAD_SERVICE_TAGS — comma-separated tags appended after "gc-agent"
 //
-// Claude credential projection:
+// Claude credential projection. Two mutually-exclusive modes; setting both
+// is rejected at NewProvider time:
+//
 //   - GC_NOMAD_CLAUDE_CREDENTIALS_VAR — Nomad variable path (e.g.
 //     "nomad/jobs/agents/claude") whose `credentials_json` item is rendered
 //     into secrets/claude/.credentials.json and copied into $HOME/.claude/
 //     by the agent entrypoint. Seed before agent start:
 //     nomad var put <path> credentials_json=@~/.claude/.credentials.json
+//   - GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR — Nomad variable path whose `pat`
+//     item is rendered as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent
+//     task's env (Envvars=true). Also projects static env vars
+//     PROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-<session>.
+//     The in-alloc agent uses pass-cli to fetch Claude credentials at
+//     startup rather than receiving them pre-staged.
 func NewProvider() (*Provider, error) {
 	ops, err := newRealNomadOps()
 	if err != nil {
@@ -201,6 +224,10 @@ func NewProvider() (*Provider, error) {
 	}
 
 	claudeVar := strings.TrimSpace(os.Getenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR"))
+	claudePATVar := strings.TrimSpace(os.Getenv("GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR"))
+	if claudeVar != "" && claudePATVar != "" {
+		return nil, fmt.Errorf("GC_NOMAD_CLAUDE_CREDENTIALS_VAR and GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR are mutually exclusive")
+	}
 
 	p := &Provider{
 		ops:                  ops,
@@ -223,9 +250,13 @@ func NewProvider() (*Provider, error) {
 		postStartSettle:      3 * time.Second,
 		stderr:               os.Stderr,
 		claudeCredentialsVar: claudeVar,
+		claudePassCliPATVar:  claudePATVar,
 	}
 	if claudeVar != "" {
 		p.secretTemplates = append(p.secretTemplates, claudeCredentialsTemplate(claudeVar))
+	}
+	if claudePATVar != "" {
+		p.secretTemplates = append(p.secretTemplates, claudePassCliPATTemplate(claudePATVar))
 	}
 	return p, nil
 }

@@ -642,6 +642,52 @@ func TestBuildJob_NoSecretTemplates(t *testing.T) {
 	}
 }
 
+func TestBuildJob_ClaudePassCliPATMode(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	p.claudePassCliPATVar = "nomad/jobs/agents/proton-pass"
+	p.secretTemplates = []*api.Template{claudePassCliPATTemplate(p.claudePassCliPATVar)}
+
+	job, err := buildJob("claude-le-foo", runtime.Config{}, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	main := extractMainTask(t, job)
+
+	if len(main.Templates) != 1 {
+		t.Fatalf("len(Templates) = %d, want 1", len(main.Templates))
+	}
+	tmpl := main.Templates[0]
+	if tmpl.DestPath == nil || *tmpl.DestPath != "secrets/proton-pass-pat.env" {
+		t.Errorf("DestPath = %v, want secrets/proton-pass-pat.env", tmpl.DestPath)
+	}
+	if tmpl.Envvars == nil || !*tmpl.Envvars {
+		t.Errorf("Envvars = %v, want true", tmpl.Envvars)
+	}
+
+	if got := main.Env["PROTON_PASS_KEY_PROVIDER"]; got != "fs" {
+		t.Errorf("env PROTON_PASS_KEY_PROVIDER = %q, want fs", got)
+	}
+	wantDir := "/tmp/pass-agent-" + SanitizeJobID("claude-le-foo")
+	if got := main.Env["PROTON_PASS_SESSION_DIR"]; got != wantDir {
+		t.Errorf("env PROTON_PASS_SESSION_DIR = %q, want %q", got, wantDir)
+	}
+}
+
+func TestBuildJob_NoPATModeOmitsStaticEnv(t *testing.T) {
+	p := newProviderWithOps(newFakeNomadOps())
+	job, err := buildJob("claude-le-foo", runtime.Config{}, p)
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	main := extractMainTask(t, job)
+	if _, ok := main.Env["PROTON_PASS_KEY_PROVIDER"]; ok {
+		t.Error("PROTON_PASS_KEY_PROVIDER should not be projected when PAT mode off")
+	}
+	if _, ok := main.Env["PROTON_PASS_SESSION_DIR"]; ok {
+		t.Error("PROTON_PASS_SESSION_DIR should not be projected when PAT mode off")
+	}
+}
+
 func TestBuildJob_ServiceRegistration(t *testing.T) {
 	p := newProviderWithOps(newFakeNomadOps())
 	p.serviceName = "gc-agent-scribe"

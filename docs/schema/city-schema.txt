@@ -1533,7 +1533,11 @@
         },
         "claude_credentials_var": {
           "type": "string",
-          "description": "ClaudeCredentialsVar, when set, names a Nomad variable path holding the\nclaude CLI credentials. A template renders item `credentials_json`\nfrom that variable into secrets/claude/.credentials.json, which the\nagent entrypoint copies to $HOME/.claude/. Seed via\n`nomad var put \u003cpath\u003e credentials_json=@~/.claude/.credentials.json`."
+          "description": "ClaudeCredentialsVar, when set, names a Nomad variable path holding the\nclaude CLI credentials. A template renders item `credentials_json`\nfrom that variable into secrets/claude/.credentials.json, which the\nagent entrypoint copies to $HOME/.claude/. Seed via\n`nomad var put \u003cpath\u003e credentials_json=@~/.claude/.credentials.json`.\nMutually exclusive with ClaudePassCliPATVar."
+        },
+        "claude_pass_cli_pat_var": {
+          "type": "string",
+          "description": "ClaudePassCliPATVar, when set, names a Nomad variable path holding a\nProton Pass Personal Access Token. A template renders item `pat` from\nthat variable as PROTON_PASS_PERSONAL_ACCESS_TOKEN in the agent task's\nenvironment, so the in-alloc agent can use pass-cli to fetch its own\nsecrets at startup. Setting this also projects\nPROTON_PASS_KEY_PROVIDER=fs and PROTON_PASS_SESSION_DIR=/tmp/pass-agent-\u003csession\u003e.\nMutually exclusive with ClaudeCredentialsVar."
         }
       },
       "additionalProperties": false,

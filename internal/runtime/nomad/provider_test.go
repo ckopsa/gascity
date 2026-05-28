@@ -901,6 +901,7 @@ func clearNomadEnv(t *testing.T) {
 		"GC_NOMAD_DOLT_SERVICE",
 		"GC_NOMAD_SERVICE_NAME", "GC_NOMAD_SERVICE_TAGS",
 		"GC_NOMAD_CLAUDE_CREDENTIALS_VAR",
+		"GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR",
 	} {
 		t.Setenv(k, "")
 	}
@@ -945,6 +946,96 @@ func TestNewProviderClaudeCredentialsVarUnsetSkipsTemplate(t *testing.T) {
 	if len(p.secretTemplates) != 0 {
 		t.Errorf("len(secretTemplates) = %d, want 0 (no claude var → no template)", len(p.secretTemplates))
 	}
+}
+
+// TestNewProviderClaudeCredentialModes covers the three credential-projection
+// modes:
+//   - direct-creds-set: GC_NOMAD_CLAUDE_CREDENTIALS_VAR alone → attaches the
+//     credentials_json template, leaves PAT mode off.
+//   - pat-set: GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR alone → attaches the PAT
+//     env-template and records the var for later static-env projection.
+//   - both-set: setting both env vars at NewProvider time is rejected up
+//     front, before any provider state is constructed.
+func TestNewProviderClaudeCredentialModes(t *testing.T) {
+	t.Run("direct-creds-set", func(t *testing.T) {
+		clearNomadEnv(t)
+		t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+		t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
+
+		p, err := NewProvider()
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		if p.claudeCredentialsVar != "nomad/jobs/agents/claude" {
+			t.Errorf("claudeCredentialsVar = %q, want nomad/jobs/agents/claude", p.claudeCredentialsVar)
+		}
+		if p.claudePassCliPATVar != "" {
+			t.Errorf("claudePassCliPATVar = %q, want empty", p.claudePassCliPATVar)
+		}
+		if len(p.secretTemplates) != 1 {
+			t.Fatalf("len(secretTemplates) = %d, want 1", len(p.secretTemplates))
+		}
+		tmpl := p.secretTemplates[0]
+		if tmpl.DestPath == nil || *tmpl.DestPath != "secrets/claude/.credentials.json" {
+			t.Errorf("DestPath = %v, want secrets/claude/.credentials.json", tmpl.DestPath)
+		}
+	})
+
+	t.Run("pat-set", func(t *testing.T) {
+		clearNomadEnv(t)
+		t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+		t.Setenv("GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR", "nomad/jobs/agents/proton-pass")
+
+		p, err := NewProvider()
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		if p.claudePassCliPATVar != "nomad/jobs/agents/proton-pass" {
+			t.Errorf("claudePassCliPATVar = %q, want nomad/jobs/agents/proton-pass", p.claudePassCliPATVar)
+		}
+		if p.claudeCredentialsVar != "" {
+			t.Errorf("claudeCredentialsVar = %q, want empty", p.claudeCredentialsVar)
+		}
+		if len(p.secretTemplates) != 1 {
+			t.Fatalf("len(secretTemplates) = %d, want 1", len(p.secretTemplates))
+		}
+		tmpl := p.secretTemplates[0]
+		if tmpl.DestPath == nil || *tmpl.DestPath != "secrets/proton-pass-pat.env" {
+			t.Errorf("DestPath = %v, want secrets/proton-pass-pat.env", tmpl.DestPath)
+		}
+		if tmpl.Envvars == nil || !*tmpl.Envvars {
+			t.Errorf("Envvars = %v, want true (PAT rendered as env)", tmpl.Envvars)
+		}
+		if tmpl.EmbeddedTmpl == nil {
+			t.Fatal("EmbeddedTmpl is nil")
+		}
+		body := *tmpl.EmbeddedTmpl
+		if !strings.Contains(body, `nomadVar "nomad/jobs/agents/proton-pass"`) {
+			t.Errorf("template body missing nomadVar lookup; got: %s", body)
+		}
+		if !strings.Contains(body, "PROTON_PASS_PERSONAL_ACCESS_TOKEN=") {
+			t.Errorf("template body missing PROTON_PASS_PERSONAL_ACCESS_TOKEN= prefix; got: %s", body)
+		}
+		if !strings.Contains(body, ".pat") {
+			t.Errorf("template body missing .pat item access; got: %s", body)
+		}
+	})
+
+	t.Run("both-set", func(t *testing.T) {
+		clearNomadEnv(t)
+		t.Setenv("NOMAD_ADDR", "http://nomad.example.test:4646")
+		t.Setenv("GC_NOMAD_CLAUDE_CREDENTIALS_VAR", "nomad/jobs/agents/claude")
+		t.Setenv("GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR", "nomad/jobs/agents/proton-pass")
+
+		_, err := NewProvider()
+		if err == nil {
+			t.Fatal("NewProvider succeeded with both credential vars set")
+		}
+		if !strings.Contains(err.Error(), "GC_NOMAD_CLAUDE_CREDENTIALS_VAR") ||
+			!strings.Contains(err.Error(), "GC_NOMAD_CLAUDE_PASS_CLI_PAT_VAR") {
+			t.Errorf("error = %v, want mention of both env vars", err)
+		}
+	})
 }
 
 func TestStartReturnsSessionExistsForLiveTmux(t *testing.T) {
