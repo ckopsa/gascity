@@ -210,6 +210,14 @@ func copyToAlloc(ctx context.Context, ops nomadOps, alloc *api.Allocation, src, 
 
 // tarDir creates a tar archive of a directory's contents.
 func tarDir(dir string, w io.Writer) error {
+	return tarDirFiltered(dir, w, nil)
+}
+
+// tarDirFiltered is tarDir with an optional skip predicate. skip receives each
+// entry's path relative to dir and whether it is a directory; returning true
+// omits that entry — and, for a directory, its entire subtree — from the
+// archive. A nil skip archives everything, making tarDir a thin wrapper.
+func tarDirFiltered(dir string, w io.Writer, skip func(rel string, isDir bool) bool) error {
 	tw := tar.NewWriter(w)
 	defer func() { _ = tw.Close() }()
 
@@ -223,6 +231,13 @@ func tarDir(dir string, w io.Writer) error {
 			return err
 		}
 		if rel == "." {
+			return nil
+		}
+
+		if skip != nil && skip(rel, info.IsDir()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 

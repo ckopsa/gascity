@@ -49,6 +49,98 @@ func TestTarDirStripsOwnership(t *testing.T) {
 	}
 }
 
+func tarEntryNames(t *testing.T, buf *bytes.Buffer) map[string]bool {
+	t.Helper()
+	names := map[string]bool{}
+	tr := tar.NewReader(buf)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[hdr.Name] = true
+	}
+	return names
+}
+
+func TestAllocCitySkip(t *testing.T) {
+	// Heavy controller-only trees the alloc reaches remotely or regenerates.
+	skipped := []string{
+		".gc", ".gc/runtime", ".gc/runtime/events.jsonl",
+		".beads/dolt", ".beads/dolt/hq", ".beads/dolt/hq/data.bin",
+		".beads/backup", ".beads/backup/2026.tar",
+		".beads/interactions.jsonl",
+	}
+	// Lightweight config the alloc genuinely needs — including names that share
+	// a prefix with skipped paths but are not the same segment.
+	kept := []string{
+		"city.toml", "pack.toml", ".mcp.json",
+		".beads", ".beads/metadata.json", ".beads/config.yaml",
+		".git", ".git/config",
+		"agents/scribe/agent.toml", "voice/app.kt",
+		".gconfig", ".beads/doltignore",
+	}
+	for _, rel := range skipped {
+		if !allocCitySkip(rel, false) {
+			t.Errorf("allocCitySkip(%q) = false, want true (should be excluded)", rel)
+		}
+	}
+	for _, rel := range kept {
+		if allocCitySkip(rel, false) {
+			t.Errorf("allocCitySkip(%q) = true, want false (should be copied)", rel)
+		}
+	}
+}
+
+func TestTarDirFilteredExcludesHeavyCityTrees(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Heavy trees the alloc never reads.
+	write(".gc/runtime/events.jsonl", "x")
+	write(".beads/dolt/hq/data.bin", "x")
+	write(".beads/backup/2026.tar", "x")
+	write(".beads/interactions.jsonl", "x")
+	// Lightweight config the alloc needs.
+	write("city.toml", "x")
+	write(".beads/metadata.json", "x")
+	write(".beads/config.yaml", "x")
+	write(".git/config", "x")
+
+	var buf bytes.Buffer
+	if err := tarDirFiltered(dir, &buf, allocCitySkip); err != nil {
+		t.Fatal(err)
+	}
+	names := tarEntryNames(t, &buf)
+
+	for _, want := range []string{"city.toml", ".beads/metadata.json", ".beads/config.yaml", ".git/config"} {
+		if !names[want] {
+			t.Errorf("archive missing %q (should be copied)", want)
+		}
+	}
+	for _, bad := range []string{
+		".gc", ".gc/runtime/events.jsonl",
+		".beads/dolt", ".beads/dolt/hq/data.bin",
+		".beads/backup", ".beads/backup/2026.tar",
+		".beads/interactions.jsonl",
+	} {
+		if names[bad] {
+			t.Errorf("archive contains %q (should be excluded)", bad)
+		}
+	}
+}
+
 func TestTarFileStripsOwnership(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "test.txt")
 	if err := os.WriteFile(f, []byte("hello"), 0o644); err != nil {
