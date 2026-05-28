@@ -1131,9 +1131,13 @@ func initCityInAlloc(ctx context.Context, ops nomadOps, alloc *api.Allocation, c
 	}
 	// GC_DOLT=skip prevents gc init from starting a local Dolt server; the
 	// alloc consumes the projected GC_DOLT_* env (which points at the
-	// in-cluster managed alias) instead.
+	// in-cluster managed alias) instead. --skip-provider-readiness avoids
+	// re-running the host-side provider auth probe inside the alloc: the
+	// supervisor already validated readiness before scheduling, and the
+	// projected credentials (e.g. /secrets/claude/.credentials.json) do not
+	// sit at the paths the per-provider probes inspect (le-pils.23).
 	if _, err := execCapture(ctx, ops, alloc, taskNameAgent,
-		[]string{"env", "GC_DOLT=skip", "gc", "init", "--from", "/tmp/city-src", "/workspace"}, nil); err != nil {
+		[]string{"env", "GC_DOLT=skip", "gc", "init", "--skip-provider-readiness", "--from", "/tmp/city-src", "/workspace"}, nil); err != nil {
 		return err
 	}
 	_, _ = execCapture(ctx, ops, alloc, taskNameAgent,
