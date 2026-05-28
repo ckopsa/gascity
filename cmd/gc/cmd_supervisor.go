@@ -1108,7 +1108,14 @@ func runSupervisor(stdout, stderr io.Writer) int {
 	}
 
 	addr := net.JoinHostPort(bind, strconv.Itoa(port))
-	apiLis, apiErr := net.Listen("tcp", addr)
+	// Go 1.26+ creates an IPv6 dual-stack socket for net.Listen("tcp", "0.0.0.0:..."),
+	// which is unreachable from Docker/Nomad bridge networks that use IPv4.
+	// Force tcp4 when the bind address is IPv4 to get a real AF_INET socket.
+	lisNet := "tcp"
+	if ip := net.ParseIP(bind); ip != nil && ip.To4() != nil {
+		lisNet = "tcp4"
+	}
+	apiLis, apiErr := net.Listen(lisNet, addr)
 	if apiErr != nil {
 		fmt.Fprintf(stderr, "gc supervisor: api: listen %s failed: %v\n", addr, apiErr) //nolint:errcheck
 		return 1
