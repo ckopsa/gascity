@@ -168,6 +168,23 @@ func cmdSessionNew(args []string, alias, title, titleHint string, noAttach, json
 		return 1
 	}
 
+	// A configured named session (e.g. one declaring a per-agent runtime
+	// override such as [named_session.session] provider="nomad") must be
+	// created under its canonical runtime session_name so the session-provider
+	// mux routes it to the override backend. The generic adhoc path below names
+	// the session "s-<beadID>", which never matches the mux route keyed by
+	// NamedSessionRuntimeName — so the override is silently dropped and the
+	// session falls back to the city default. Route named targets through the
+	// canonical materialization path instead. See le-pils.16. A "template:"
+	// prefix is an explicit request for a fresh adhoc session and does not
+	// match a named session, so it naturally falls through to the adhoc path.
+	if spec, hasNamed, nsErr := findNamedSessionSpecForTarget(cfg, loadedCityName(cfg, cityPath), templateName); nsErr != nil {
+		fmt.Fprintf(stderr, "gc session new: %v\n", nsErr) //nolint:errcheck // best-effort stderr
+		return 1
+	} else if hasNamed {
+		return cmdSessionNewNamed(cityPath, cfg, spec, title, titleHint, noAttach, jsonOutput, stdout, stderr)
+	}
+
 	// Find the template agent. Session creation targets configured templates,
 	// not concrete pool member names like worker-2.
 	found, ok := resolveSessionTemplate(cfg, templateName, currentRigContext(cfg))
@@ -462,6 +479,110 @@ func cmdSessionNew(args []string, alias, title, titleHint string, noAttach, json
 		return 0
 	}
 
+	fmt.Fprintln(stdout, "Attaching...") //nolint:errcheck // best-effort stdout
+	if err := handle.Attach(context.Background()); err != nil {
+		fmt.Fprintf(stderr, "gc session new: attaching: %v\n", err) //nolint:errcheck // best-effort stderr
+		return 1
+	}
+	return 0
+}
+
+// cmdSessionNewNamed handles "gc session new <target>" when <target> resolves
+// to a configured named session. It routes creation through the canonical
+// materialization path (ensureSessionForTemplate), which creates the session
+// under its canonical runtime session_name and tags it as the configured named
+// session. That canonical name is what the session-provider mux routes to a
+// per-agent runtime override (e.g. provider="nomad"); the generic adhoc create
+// path names sessions "s-<beadID>", which the mux never matches, so the
+// override is silently ignored and the session lands on the city default. See
+// le-pils.16. Materialization is idempotent: a re-run returns the existing
+// canonical session rather than creating a duplicate.
+func cmdSessionNewNamed(cityPath string, cfg *config.City, spec namedSessionSpec, title, titleHint string, noAttach, jsonOutput bool, stdout, stderr io.Writer) int {
+	store, code := openCityStore(stderr, "gc session new")
+	if store == nil {
+		return code
+	}
+
+	sessionName, err := ensureSessionForTemplate(cityPath, cfg, store, spec.Identity, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "gc session new: %v\n", err) //nolint:errcheck // best-effort stderr
+		return 1
+	}
+	sessionID, err := resolveSessionID(store, sessionName)
+	if err != nil {
+		fmt.Fprintf(stderr, "gc session new: %v\n", err) //nolint:errcheck // best-effort stderr
+		return 1
+	}
+
+	// Apply the caller-supplied title or message-derived auto-title, mirroring
+	// the adhoc path. ensureSessionForTemplate seeds the title with the named
+	// identity; an explicit --title overrides it, and a --message hint drives
+	// auto-titling. Block on the title goroutine so short-lived CLI exits (e.g.
+	// --no-attach) persist the refined title before returning.
+	if strings.TrimSpace(title) != "" {
+		if uErr := store.Update(sessionID, beads.UpdateOpts{Title: &title}); uErr != nil {
+			fmt.Fprintf(stderr, "gc session new: setting title: %v\n", uErr) //nolint:errcheck // best-effort stderr
+		}
+	} else if strings.TrimSpace(titleHint) != "" {
+		workDir := ""
+		if bead, getErr := store.Get(sessionID); getErr == nil {
+			workDir = strings.TrimSpace(bead.Metadata["work_dir"])
+		}
+		titleProvider, tErr := config.ResolveProvider(&config.Agent{}, &cfg.Workspace, cfg.Providers, exec.LookPath)
+		if tErr != nil {
+			titleProvider = nil
+		}
+		<-maybeAutoTitle(store, sessionID, title, titleHint, titleProvider, workDir, stderr)
+	}
+
+	// Resolve the create transport for the attach decision and JSON output.
+	// The session already exists at this point, so a resolution failure is
+	// non-fatal: fall back to tmux semantics for the attach decision.
+	transport := config.SessionTransportTmux
+	if spec.Agent != nil {
+		if resolved, rErr := config.ResolveProvider(spec.Agent, &cfg.Workspace, cfg.Providers, exec.LookPath); rErr == nil {
+			transport = config.ResolveSessionCreateTransport(spec.Agent.Session, resolved)
+		}
+	}
+	deferredStart := cityUsesManagedReconciler(cityPath)
+
+	if jsonOutput {
+		if err := writeSessionNewJSON(stdout, stderr, sessionNewJSON{
+			SchemaVersion: "1",
+			OK:            true,
+			SessionID:     sessionID,
+			SessionName:   sessionName,
+			Alias:         spec.Identity,
+			Template:      namedSessionBackingTemplate(spec),
+			Transport:     transport,
+			DeferredStart: deferredStart,
+			Attached:      false,
+		}); err != nil {
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "Named session %q ready (session %s).\n", spec.Identity, sessionID) //nolint:errcheck // best-effort stdout
+
+	if !shouldAttachNewSession(noAttach, transport) {
+		if transport == config.SessionTransportACP && !noAttach {
+			fmt.Fprintln(stdout, "Session uses ACP transport; not attaching.") //nolint:errcheck // best-effort stdout
+		}
+		return 0
+	}
+
+	sp := newSessionProvider()
+	fmt.Fprintln(stdout, "Waiting for session to start...") //nolint:errcheck // best-effort stdout
+	if waitErr := waitForSession(sp, sessionName, 30*time.Second, store, sessionID, stderr); waitErr != nil {
+		fmt.Fprintf(stderr, "gc session new: %v\n", waitErr) //nolint:errcheck // best-effort stderr
+		return 1
+	}
+	handle, err := workerHandleForSessionWithConfig(cityPath, store, sp, cfg, sessionID)
+	if err != nil {
+		fmt.Fprintf(stderr, "gc session new: %v\n", err) //nolint:errcheck // best-effort stderr
+		return 1
+	}
 	fmt.Fprintln(stdout, "Attaching...") //nolint:errcheck // best-effort stdout
 	if err := handle.Attach(context.Background()); err != nil {
 		fmt.Fprintf(stderr, "gc session new: attaching: %v\n", err) //nolint:errcheck // best-effort stderr
